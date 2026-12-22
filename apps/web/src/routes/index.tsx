@@ -466,7 +466,7 @@ function Explorer() {
 
   return (
     <div className="flex h-screen flex-col bg-ink-950 text-mist">
-      <SiteHeader>
+      <SiteHeader fullWidthExtra>
         <LogControls
           rangeKey={rangeKey}
           windowMs={windowMs}

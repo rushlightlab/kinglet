@@ -126,6 +126,41 @@ body {
   background: rgba(251, 191, 36, 0.05);
 }
 
+@media (max-width: 639px) {
+  .nav-link,
+  .nav-link-active {
+    padding: 6px 7px;
+    font-size: 11px;
+  }
+}
+
+@media (max-width: 359px) {
+  .k-brand-word {
+    display: none;
+  }
+}
+
+/* Card headers stack their search/actions below the title on phones. */
+@media (max-width: 639px) {
+  [data-slot="card-header"]:has(> [data-slot="card-action"]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  [data-slot="card-header"] > [data-slot="card-action"] {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    justify-self: stretch;
+    align-self: stretch;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  [data-slot="card-header"] > [data-slot="card-action"] > :first-child {
+    flex: 1 1 10rem;
+    min-width: 0;
+  }
+}
+
 /* ---------- section kicker ---------- */
 .k-kicker {
   display: flex;
