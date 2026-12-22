@@ -461,7 +461,7 @@ export default function NotificationsPanel() {
                 <TableHead className="hidden md:table-cell">destination</TableHead>
                 <TableHead className="hidden lg:table-cell">sends</TableHead>
                 <TableHead>last delivery</TableHead>
-                <TableHead className="w-10 pr-4">
+                <TableHead className="k-table-actions w-10 pr-4">
                   <span className="sr-only">actions</span>
                 </TableHead>
               </TableRow>
@@ -553,7 +553,7 @@ export default function NotificationsPanel() {
                         <span className="text-[10px] text-mist-faint">—</span>
                       )}
                     </TableCell>
-                    <TableCell className="pr-4 text-right">
+                    <TableCell className="k-table-actions pr-4 text-right">
                       {busy ? (
                         <Spinner className="ml-auto" />
                       ) : (

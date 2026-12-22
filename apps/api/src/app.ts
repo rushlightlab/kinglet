@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { Hono } from "hono";
+import type { MiddlewareHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { bodyLimit } from "hono/body-limit";
 import { deleteApiKeysByOwner } from "./auth/apikeys.ts";
@@ -11,6 +12,7 @@ import { authMiddleware } from "./auth/middleware.ts";
 import type { AppEnv } from "./auth/middleware.ts";
 import type { KingletAuth } from "./auth/auth.ts";
 import { passwordProblem } from "./auth/password.ts";
+import { registerSetupRoutes } from "./auth/setup-routes.ts";
 import type { Config } from "./env.ts";
 import type { ArchiveEngine } from "./archive/engine.ts";
 import { registerArchiveRoutes } from "./archive/routes.ts";
@@ -113,17 +115,24 @@ export function createApp(options: CreateAppOptions): Hono<AppEnv> {
   });
 
   app.use("/api/auth/*", smallJsonLimit);
+  app.use("/api/setup", smallJsonLimit);
 
   // Better Auth rate limits by client IP. When no reverse proxy is trusted,
   // derive the IP from the socket ourselves so a client-supplied
   // X-Forwarded-For cannot rotate around the limit.
   if (config.trustedProxies.length === 0) {
-    app.use("/api/auth/*", async (c, next) => {
+    const deriveClientIp: MiddlewareHandler<AppEnv> = async (c, next) => {
       const address = remoteAddressFromEnv(c.env);
+
+      // Never let a client-supplied value stand in for the socket address.
+      c.req.raw.headers.delete("x-kinglet-client-ip");
 
       if (address) c.req.raw.headers.set("x-kinglet-client-ip", address);
       await next();
-    });
+    };
+
+    app.use("/api/auth/*", deriveClientIp);
+    app.use("/api/setup", deriveClientIp);
   }
 
   // CSRF guard for cookie-authenticated mutations. Sibling subdomains are
@@ -152,30 +161,41 @@ export function createApp(options: CreateAppOptions): Hono<AppEnv> {
     return origins;
   })();
 
-  app.use("/v1/*", async (c, next) => {
-    const method = c.req.method;
+  const createMutationGuard = (allowBearer: boolean): MiddlewareHandler<AppEnv> => {
+    return async (c, next) => {
+      const method = c.req.method;
 
-    if (method === "GET" || method === "HEAD" || method === "OPTIONS") return next();
-    // Only a non-empty token counts: an empty one falls back to the session
-    // cookie in authMiddleware, and that request must still pass the guard.
-    const authorization = c.req.header("authorization") ?? "";
+      if (method === "GET" || method === "HEAD" || method === "OPTIONS") return next();
 
-    const hasBearer =
-      authorization.toLowerCase().startsWith("bearer ") && authorization.slice(7).trim() !== "";
+      if (allowBearer) {
+        // Only a non-empty token counts: an empty one falls back to the session
+        // cookie in authMiddleware, and that request must still pass the guard.
+        const authorization = c.req.header("authorization") ?? "";
 
-    if (hasBearer) return next();
-    const origin = c.req.header("origin");
+        const hasBearer =
+          authorization.toLowerCase().startsWith("bearer ") && authorization.slice(7).trim() !== "";
 
-    if (origin && !allowedOrigins.has(origin)) {
-      return c.json({ error: "cross-origin request rejected" }, 403);
-    }
+        if (hasBearer) return next();
+      }
 
-    if (c.req.header("x-kinglet-request") !== "1") {
-      return c.json({ error: "missing X-Kinglet-Request header (CSRF guard)" }, 403);
-    }
+      const origin = c.req.header("origin");
 
-    await next();
-  });
+      if (origin && !allowedOrigins.has(origin)) {
+        return c.json({ error: "cross-origin request rejected" }, 403);
+      }
+
+      if (c.req.header("x-kinglet-request") !== "1") {
+        return c.json({ error: "missing X-Kinglet-Request header (CSRF guard)" }, 403);
+      }
+
+      await next();
+    };
+  };
+
+  // First-run onboarding is public, so Bearer headers never exempt it from
+  // origin or X-Kinglet-Request checks.
+  app.use("/api/setup", createMutationGuard(false));
+  app.use("/v1/*", createMutationGuard(true));
 
   app.use("/v1/monitors/*", smallJsonLimit);
   app.use("/v1/users/*", smallJsonLimit);
@@ -193,7 +213,11 @@ export function createApp(options: CreateAppOptions): Hono<AppEnv> {
     );
     const requestPath = c.req.path;
 
-    if (requestPath.startsWith("/v1/") || requestPath.startsWith("/api/auth/")) {
+    if (
+      requestPath.startsWith("/v1/") ||
+      requestPath.startsWith("/api/auth/") ||
+      requestPath === "/api/setup"
+    ) {
       c.header("cache-control", "no-store");
     }
   });
@@ -269,6 +293,8 @@ export function createApp(options: CreateAppOptions): Hono<AppEnv> {
 
     return auth.handler(c.req.raw);
   });
+
+  registerSetupRoutes(app, storage, config, auth);
 
   app.use("/v1/*", authMiddleware(storage, auth));
   app.use("/v1/*", async (c, next) => {

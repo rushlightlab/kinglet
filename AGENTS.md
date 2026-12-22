@@ -75,10 +75,10 @@ pnpm format
 pnpm format:check
 ```
 
-The dev API writes to `apps/api/data/`. On first boot (or when no administrator
-exists) it creates one and prints credentials; a local database also writes
-`apps/api/data/admin-password.txt`. Set `KINGLET_ADMIN_EMAIL` and
-`KINGLET_ADMIN_PASSWORD` before first boot to choose them.
+The dev API writes to `apps/api/data/`. On first boot with no administrator, the
+UI shows an onboarding screen where you create the first admin account. Set
+`KINGLET_ADMIN_EMAIL` and `KINGLET_ADMIN_PASSWORD` before first boot to create
+the administrator automatically instead.
 
 Useful demos:
 
@@ -383,8 +383,8 @@ Treat a change to any of these as security-sensitive and call it out explicitly.
   `readChannelTarget` / `openMonitorChannels`, write them only sealed
   (`storedTarget` / `sealMonitorChannels`), and never write a decrypted value
   back. Without `KINGLET_SECRET_KEY`, refuse anything that stores a new secret.
-- Data directories contain the database, auth secret, and bootstrap password.
-  Keep them out of Git and image layers.
+- Data directories contain the database and auth secret. Keep them out of Git
+  and image layers.
 
 ### Release and supply chain
 
@@ -406,7 +406,7 @@ Do not hand-edit:
 - `apps/web/src/routeTree.gen.ts` (TanStack Router generates it).
 - `apps/api/drizzle/**` (Drizzle migrations; regenerate with
   `pnpm --filter @kinglet/api db:generate` and review the migration).
-- `apps/api/data/**`, `*.db`, `*.db-wal`, `*.db-shm`, `admin-password.txt`,
+- `apps/api/data/**`, `*.db`, `*.db-wal`, `*.db-shm`, `admin-password.txt` (legacy),
   `auth-secret.txt`.
 - `dist/**`, `.turbo/**`, `apps/web/dist/**`, `apps/api/dist/**`.
 - `tools/oxlint/anti-slop/**` is vendored. Update it through the install/update

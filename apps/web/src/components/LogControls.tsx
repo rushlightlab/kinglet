@@ -82,7 +82,7 @@ function customRangeTitle(range: { from: number; to: number }): string {
 }
 
 const segmentClass =
-  "flex items-center gap-1.5 px-2.5 font-mono text-[10px] transition-colors " +
+  "flex items-center gap-1 px-1.5 font-mono text-[9px] transition-colors min-[360px]:gap-1.5 min-[360px]:px-2.5 min-[360px]:text-[10px] " +
   "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-gold/40";
 
 const presetButtonClass =

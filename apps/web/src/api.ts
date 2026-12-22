@@ -29,6 +29,15 @@ import { createAuthClient } from "better-auth/react";
 
 export class UnauthorizedError extends Error {}
 
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
 const authClient = createAuthClient({
   baseURL: typeof window === "undefined" ? "" : window.location.origin,
 });
@@ -107,7 +116,7 @@ async function api<T>(path: string, init?: RequestInit, timeoutMs = 15_000): Pro
         "the Kinglet API returned an internal error — the server likely crashed or hit a bug. Check its terminal output";
     }
 
-    throw new Error(requestId ? `${message} (request ${requestId})` : message);
+    throw new ApiError(requestId ? `${message} (request ${requestId})` : message, res.status);
   }
 
   if (!(res.headers.get("content-type") ?? "").includes("application/json")) {
@@ -117,6 +126,23 @@ async function api<T>(path: string, init?: RequestInit, timeoutMs = 15_000): Pro
   // SAFETY: the Kinglet server owns this response contract; `T` is the
   // caller's declaration of the endpoint payload and the API version is pinned.
   return (await res.json()) as T;
+}
+
+// ---------- first-run setup ----------
+
+export async function fetchSetupStatus(): Promise<{ required: boolean }> {
+  return api<{ required: boolean }>("/api/setup");
+}
+
+export async function completeSetup(input: {
+  email: string;
+  password: string;
+  name?: string;
+}): Promise<{ ok: true; signedIn: boolean }> {
+  return api<{ ok: true; signedIn: boolean }>("/api/setup", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
 }
 
 // ---------- auth (Better Auth) ----------

@@ -38,7 +38,7 @@ export default function Login({
   return (
     <div className="relative flex h-screen items-center justify-center bg-ink-950 px-4">
       <div className="k-bg-grid absolute inset-0" aria-hidden="true" />
-      <div className="k-window relative w-[26rem]">
+      <div className="k-window relative w-full max-w-[26rem]">
         <div className="flex items-center gap-3 border-b border-white/[0.08] px-4 py-3">
           <div className="flex gap-1.5" aria-hidden="true">
             <span className="size-2 rounded-full bg-[#2c3136]" />
@@ -66,7 +66,7 @@ export default function Login({
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 autoComplete="username"
-                placeholder="admin@kinglet.local"
+                placeholder="you@example.com"
               />
             </Field>
             <Field>
@@ -107,11 +107,6 @@ export default function Login({
               </>
             )}
           </Button>
-
-          <p className="mt-4 font-mono text-[11px] leading-relaxed text-mist-faint">
-            No administrator yet? The generated password is in the server console or{" "}
-            <span className="text-mist-dim">admin-password.txt</span> next to a local database.
-          </p>
         </div>
       </div>
     </div>

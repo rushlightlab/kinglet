@@ -130,7 +130,7 @@ function ProjectSettingsPage() {
           }}
           className="mt-4 gap-4"
         >
-          <TabsList className="overflow-x-auto">
+          <TabsList className="grid grid-cols-3 sm:flex">
             {canReadKeys && <TabsTrigger value="keys">keys</TabsTrigger>}
             {canWriteProjects && <TabsTrigger value="members">members</TabsTrigger>}
             <TabsTrigger value="general">general</TabsTrigger>

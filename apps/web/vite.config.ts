@@ -17,10 +17,11 @@ export default defineConfig({
     },
   },
   server: {
-    // In dev the UI runs on its own port; /v1 and Better Auth are proxied.
+    // In dev the UI runs on its own port; /v1, Better Auth, and first-run setup are proxied.
     proxy: {
       "/v1": apiUrl,
       "/api/auth": apiUrl,
+      "/api/setup": apiUrl,
     },
   },
 });

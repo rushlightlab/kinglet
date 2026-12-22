@@ -16,6 +16,7 @@ breaking changes with fixes lives on the docs site at `/upgrading/`.
 ### Breaking changes
 
 - Only `sign-in/email`, `sign-out`, `get-session`, and `change-password` are served under `/api/auth/*`; other Better Auth paths return `404`.
+- Generated admin passwords, `admin-password.txt`, and the default `admin@kinglet.local` bootstrap email were removed. Fresh installs (zero users) show a first-run setup screen in the UI unless **both** `KINGLET_ADMIN_EMAIL` and `KINGLET_ADMIN_PASSWORD` are set; recovering a populated database with no active admin requires setting both env vars and restarting.
 - API and MCP keys stop working once their creator is no longer an admin or a member of the key's project.
 - Local dev origins (`localhost:5173` and similar) are accepted for cookie mutations only when `KINGLET_BASE_URL` is local.
 - An empty `Authorization: Bearer` header no longer skips the CSRF check.
