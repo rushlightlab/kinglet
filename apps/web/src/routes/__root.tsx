@@ -18,9 +18,16 @@ import Logo from "../components/Logo";
 import Setup from "../components/Setup";
 import { Button } from "@/components/ui/button";
 import type { AppUser, Project } from "../types";
+import { EXPLORER_PREFS_KEY } from "../view-prefs";
 
 const PROJECT_STORAGE_KEY = "kinglet.project";
-const LOCAL_STATE_KEYS = ["kinglet.project", "kinglet.saved", "kinglet.restore.staged"];
+
+const LOCAL_STATE_KEYS = [
+  "kinglet.project",
+  "kinglet.saved",
+  EXPLORER_PREFS_KEY,
+  "kinglet.restore.staged",
+];
 
 function readLocal(key: string): string | null {
   try {

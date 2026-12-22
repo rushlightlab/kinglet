@@ -20,8 +20,9 @@ import HistogramChart, { HistogramSkeleton } from "../components/Histogram";
 import LogControls from "../components/LogControls";
 import LogTable from "../components/LogTable";
 import SiteHeader from "../components/SiteHeader";
-import { DEFAULT_WINDOW_KEY, recommendedRefreshKey, refreshMsFor, WINDOWS } from "../time";
+import { recommendedRefreshKey, refreshMsFor, WINDOWS } from "../time";
 import type { RefreshKey } from "../time";
+import { readExplorerPrefs, writeExplorerPrefs } from "../view-prefs";
 
 const VOCABULARY_REFRESH_MS = 5 * 60_000;
 
@@ -90,10 +91,11 @@ function Explorer() {
   const navigate = useNavigate();
   const { currentProjectId } = useApp();
 
+  const [initialPrefs] = useState(readExplorerPrefs);
   const [qDraft, setQDraft] = useState(() => search.q ?? "");
   const [q, setQ] = useState(() => search.q ?? "");
-  const [rangeKey, setRangeKey] = useState(DEFAULT_WINDOW_KEY);
-  const [refreshKey, setRefreshKey] = useState<RefreshKey>("off");
+  const [rangeKey, setRangeKey] = useState(initialPrefs.rangeKey);
+  const [refreshKey, setRefreshKey] = useState<RefreshKey>(initialPrefs.refreshKey);
 
   const [customRange, setCustomRange] = useState<null | { from: number; to: number }>(() =>
     search.from !== undefined && search.to !== undefined
@@ -107,8 +109,8 @@ function Explorer() {
   const [vocabulary, setVocabulary] = useState<Vocabulary>(EMPTY_VOCABULARY);
   const [selected, setSelected] = useState<KingletEvent | null>(null);
   const [cursorId, setCursorId] = useState<number | null>(null);
-  const [live, setLive] = useState(true);
-  const [follow, setFollow] = useState(true);
+  const [live, setLive] = useState(initialPrefs.live);
+  const [follow, setFollow] = useState(initialPrefs.follow);
   const [busy, setBusy] = useState(false);
   // False until the first load for this project finishes: until then the view
   // shows placeholders instead of claiming nothing matched.
@@ -130,7 +132,13 @@ function Explorer() {
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
-  const followRef = useRef(true);
+  const followRef = useRef(initialPrefs.follow);
+
+  // Persist the view controls per browser so a reload or a new tab keeps the
+  // selected window, refresh cadence, live tail, and follow behavior.
+  useEffect(() => {
+    writeExplorerPrefs({ rangeKey, refreshKey, live, follow });
+  }, [rangeKey, refreshKey, live, follow]);
 
   // Debounce the filter bar into the applied query. A half-typed term such as
   // `field.` or `level>=` waits until it is finished (Enter still applies it).
