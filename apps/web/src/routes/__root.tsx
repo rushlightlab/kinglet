@@ -1,13 +1,21 @@
 import { useCallback, useEffect, useState } from "react";
 import { createRootRoute, Outlet } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { fetchMe, fetchProjects, logout, UnauthorizedError } from "../api";
+import {
+  ApiError,
+  fetchMe,
+  fetchProjects,
+  fetchSetupStatus,
+  logout,
+  UnauthorizedError,
+} from "../api";
 import { AppContext } from "../app-context";
 import type { AppContextValue } from "../app-context";
 import { SystemEventsProvider } from "../system-events";
 import ErrorAlert from "../components/ErrorAlert";
 import Login from "../components/Login";
 import Logo from "../components/Logo";
+import Setup from "../components/Setup";
 import { Button } from "@/components/ui/button";
 import type { AppUser, Project } from "../types";
 
@@ -44,6 +52,7 @@ export const Route = createRootRoute({
 
 type RootState =
   | { phase: "loading" }
+  | { phase: "setup" }
   | { phase: "login"; error?: string }
   | { phase: "offline"; error: string }
   | {
@@ -88,8 +97,26 @@ function RootComponent() {
         currentProjectId: chosen,
       });
     } catch (err) {
-      if (err instanceof UnauthorizedError) {
+      if (err instanceof UnauthorizedError || (err instanceof ApiError && err.status === 404)) {
         clearLocalState();
+
+        try {
+          const setup = await fetchSetupStatus();
+
+          if (setup.required) {
+            setState({ phase: "setup" });
+
+            return;
+          }
+        } catch (setupErr) {
+          setState({
+            phase: "offline",
+            error: setupErr instanceof Error ? setupErr.message : "could not reach the Kinglet API",
+          });
+
+          return;
+        }
+
         setState({ phase: "login" });
 
         return;
@@ -161,6 +188,35 @@ function RootComponent() {
           </Button>
         </div>
       </div>
+    );
+  }
+
+  if (state.phase === "setup") {
+    return (
+      <Setup
+        onComplete={(result) => {
+          if (result.alreadyCompleted) {
+            toast.info("Setup is already complete", {
+              description: "Sign in with the administrator account.",
+            });
+            setState({ phase: "login" });
+
+            return;
+          }
+
+          if (!result.signedIn) {
+            toast.success("Administrator created", {
+              description: "Sign in with your email and password.",
+            });
+            setState({ phase: "login" });
+
+            return;
+          }
+
+          setState({ phase: "loading" });
+          void load();
+        }}
+      />
     );
   }
 

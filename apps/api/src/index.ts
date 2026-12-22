@@ -5,7 +5,8 @@ import { serve } from "@hono/node-server";
 import { createApp } from "./app.ts";
 import { createAuth } from "./auth/auth.ts";
 import { ensureBootstrapAdmin, ensureSchemaExtras } from "./auth/setup.ts";
-import { isRemoteDbPath, loadConfig } from "./env.ts";
+import type { BootstrapResult } from "./auth/setup.ts";
+import { loadConfig } from "./env.ts";
 import type { Config } from "./env.ts";
 import { startArchiveEngine } from "./archive/engine.ts";
 import { listArchiveEnabledProjectIds } from "./archive/settings.ts";
@@ -21,8 +22,7 @@ import type { Storage } from "./storage/index.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-// Secret files (token, admin password, auth secret) and the database should
-// not be world-readable by default.
+// Secret files (auth secret) and the database should not be world-readable by default.
 process.umask(0o077);
 
 // A stray rejected promise must never take the log platform down.
@@ -192,11 +192,7 @@ main().catch((err) => {
   process.exit(1);
 });
 
-function printBanner(
-  config: Config,
-  storage: Storage,
-  bootstrap: { adminEmail: string; generatedPassword: string | null } | null,
-): void {
+function printBanner(config: Config, storage: Storage, bootstrap: BootstrapResult): void {
   const uiBuilt = fs.existsSync(path.resolve(__dirname, "../../web/dist"));
   console.log("");
   console.log("  👑 Kinglet — small. light. king.");
@@ -208,18 +204,14 @@ function printBanner(
   else console.log(`  UI            → not built; run "pnpm --filter @kinglet/web dev"`);
   console.log(`  Storage       → ${storage.description}`);
 
-  if (bootstrap) {
-    console.log(`  Admin         → ${bootstrap.adminEmail}`);
-
-    if (bootstrap.generatedPassword) {
-      console.log(`  Admin password→ ${bootstrap.generatedPassword}`);
-
-      if (!isRemoteDbPath(config.dbPath)) {
-        console.log(
-          `                  also written to ${path.join(config.dataDir, "admin-password.txt")}`,
-        );
-      }
-    }
+  if (bootstrap.status === "bootstrapped") {
+    console.log(`  Admin         → ${bootstrap.adminEmail}  (from KINGLET_ADMIN_EMAIL)`);
+  } else if (bootstrap.status === "setup-required") {
+    console.log("  First run     → open the UI to create the administrator account");
+  } else if (bootstrap.status === "recovery-required") {
+    console.log(
+      "  Admin recovery→ no active admin; set KINGLET_ADMIN_EMAIL + KINGLET_ADMIN_PASSWORD and restart",
+    );
   }
 
   console.log("");

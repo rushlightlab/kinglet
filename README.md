@@ -36,18 +36,16 @@ docker run -d --name kinglet \
   -e KINGLET_BASE_URL=http://localhost:8080 \
   ghcr.io/rushlightlab/kinglet:latest
 
-# if you didn't set an admin password, read the generated one:
-docker exec kinglet cat /data/admin-password.txt
-
 # open the UI
 open http://localhost:8080
 ```
 
-Sign in with the admin email (default `admin@kinglet.local`) and that password.
-Set `KINGLET_ADMIN_EMAIL` / `KINGLET_ADMIN_PASSWORD` on the container to choose
-your own — they only apply when no administrator exists. For a public server,
-set `KINGLET_BASE_URL` to your HTTPS origin and pin a release tag such as
-`:0.5.0` instead of `:latest`.
+On first boot the UI opens a setup screen where you create the administrator
+account. Set `KINGLET_ADMIN_EMAIL` and `KINGLET_ADMIN_PASSWORD` on the container
+to create that administrator automatically at boot instead — both are required,
+and they only apply while no administrator exists. For a public server, set
+`KINGLET_BASE_URL` to your HTTPS origin and pin a release tag such as `:0.5.0`
+instead of `:latest`.
 
 Then go to **/settings → projects & keys**, create an API key (`kl_…`, scopes
 `ingest` / `query`), and send your first log with it:
@@ -190,6 +188,7 @@ never ingest, manage keys/users/projects, or change backups and settings.
 | Route                                         | What it does                                                                              |
 | --------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | `/api/auth/*`                                 | Better Auth endpoints (sign-in, sign-out, session, password)                              |
+| `GET/POST /api/setup`                         | First-run setup status / create the initial administrator (empty database only)           |
 | `GET /v1/me`                                  | Current user + permissions                                                                |
 | `GET/POST /v1/projects`                       | List assigned projects / create one (admin)                                               |
 | `DELETE /v1/projects/:id`                     | Delete a project and all its data (admin)                                                 |
@@ -408,56 +407,57 @@ the database, manifests, logs, or API responses.
 
 ## Configuration
 
-| Env var                                       | Default                                       | What it does                                                                          |
-| --------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `KINGLET_PORT`                                | `3000`                                        | HTTP port                                                                             |
-| `KINGLET_HOST`                                | _(all interfaces)_                            | Bind address; set `127.0.0.1` for a loopback-only listener                            |
-| `KINGLET_STORAGE`                             | `auto`                                        | `sqlite`, `libsql`, or `auto` (picks by db path scheme)                               |
-| `KINGLET_SEARCH`                              | `substring`                                   | Message search index: `substring` (trigram), `words` (word prefix), or `off`          |
-| `KINGLET_DB_PATH`                             | `data/kinglet.db` (image: `/data/kinglet.db`) | Plain path or `file:` → local SQLite; `libsql://`/`https://`/`wss://` → remote libSQL |
-| `KINGLET_DB_AUTH_TOKEN`                       | —                                             | Auth token for remote libSQL/Turso databases                                          |
-| `KINGLET_ADMIN_EMAIL`                         | `admin@kinglet.local`                         | Bootstrap administrator email (when no administrator exists)                          |
-| `KINGLET_ADMIN_PASSWORD`                      | _(generated)_                                 | Bootstrap administrator password (when no administrator exists)                       |
-| `BETTER_AUTH_SECRET`                          | _(generated, persisted)_                      | Session signing secret; required with a remote database (Turso) or several instances  |
-| `KINGLET_SECRET_KEY`                          | —                                             | Encrypts stored channel secrets; required to add or change notification channels      |
-| `KINGLET_TRUSTED_PROXIES`                     | —                                             | CIDRs allowed to set `X-Forwarded-For`                                                |
-| `KINGLET_ALLOW_PRIVATE_WEBHOOKS`              | —                                             | Allow private/internal webhook targets (SSRF escape hatch)                            |
-| `KINGLET_SMTP_HOST`                           | —                                             | SMTP server for email channels; email channels are off without it                     |
-| `KINGLET_SMTP_FROM`                           | —                                             | Sender for email channels, e.g. `Kinglet <alerts@example.com>` (required with host)   |
-| `KINGLET_SMTP_PORT`                           | `587` (`465` when secure)                     | SMTP port                                                                             |
-| `KINGLET_SMTP_SECURE`                         | on for port 465                               | TLS from the first byte; otherwise STARTTLS when the server offers it                 |
-| `KINGLET_SMTP_USER` / `KINGLET_SMTP_PASSWORD` | —                                             | SMTP login (the password is env-only and never stored)                                |
-| `KINGLET_SMTP_REQUIRE_TLS`                    | on when a user is set                         | Refuse to send without TLS; set `0` for a trusted local relay                         |
-| `KINGLET_MCP_ALLOW_MONITOR_WRITES`            | —                                             | Allow MCP keys to create/update/delete monitors; off by default                       |
-| `KINGLET_SESSION_DAYS`                        | `30`                                          | Web session lifetime                                                                  |
-| `KINGLET_BASE_URL`                            | —                                             | Public URL, used for deep links in alert notifications                                |
-| `KINGLET_TIMEZONE`                            | system TZ                                     | Default timezone for backup and archive schedules                                     |
-| `KINGLET_BACKUP_S3_BUCKET`                    | —                                             | Bucket for snapshots; backups are enabled when this and the next three are set        |
-| `KINGLET_BACKUP_S3_ENDPOINT`                  | —                                             | S3-compatible endpoint (R2/MinIO/B2); HTTPS required except loopback                  |
-| `KINGLET_BACKUP_S3_REGION`                    | `auto`                                        | Region; `auto` for Cloudflare R2                                                      |
-| `KINGLET_BACKUP_S3_ACCESS_KEY_ID`             | —                                             | Least-privilege access key                                                            |
-| `KINGLET_BACKUP_S3_SECRET_ACCESS_KEY`         | —                                             | Secret key (never stored in the database)                                             |
-| `KINGLET_BACKUP_S3_SESSION_TOKEN`             | —                                             | Optional temporary credential token                                                   |
-| `KINGLET_BACKUP_S3_PREFIX`                    | `kinglet`                                     | Object prefix inside the bucket                                                       |
-| `KINGLET_BACKUP_S3_FORCE_PATH_STYLE`          | `false`                                       | `true` for most MinIO setups                                                          |
-| `KINGLET_BACKUP_S3_SSE`                       | `AES256`                                      | Server-side encryption: `AES256`, `aws:kms`, or `none`                                |
-| `KINGLET_BACKUP_S3_KMS_KEY_ID`                | —                                             | Required when `KINGLET_BACKUP_S3_SSE=aws:kms`                                         |
-| `KINGLET_BACKUP_PASSPHRASE`                   | —                                             | Optional age passphrase; when set, restores require age-encrypted snapshots           |
-| `KINGLET_BACKUP_MANIFEST_SECRET`              | S3 secret                                     | Stable HMAC key for snapshot manifests; set a dedicated value for credential rotation |
-| `KINGLET_BACKUP_ALLOW_UNSIGNED_MANIFESTS`     | `0`                                           | Legacy compatibility for manifests written before signing; leave off for new setups   |
-| `KINGLET_BACKUP_ALLOW_UNENCRYPTED_SNAPSHOTS`  | `0`                                           | Legacy: unencrypted snapshots and archive parts while a passphrase is configured      |
-| `KINGLET_BACKUP_MAX_SNAPSHOT_MB`              | `8192`                                        | Absolute restore size cap in MiB; larger snapshots are rejected before download       |
-| `KINGLET_BACKUP_PART_SIZE_MB`                 | `8`                                           | Multipart part size in MiB (minimum 5)                                                |
-| `KINGLET_RETENTION_DAYS`                      | `14`                                          | Delete events older than this                                                         |
-| `KINGLET_ALERT_RETENTION_DAYS`                | `90`                                          | Delete alert history older than this                                                  |
-| `KINGLET_MAX_EVENTS_PER_PROJECT`              | `1000000`                                     | Hard cap on retained events per project (`0` = unlimited)                             |
-| `KINGLET_MAX_PROJECT_DB_MB`                   | `1024`                                        | Cap on a project's on-disk event size, indexes included (`0` = unlimited)             |
-| `KINGLET_MAX_DB_MB`                           | `4096`                                        | Hard cap on local database size in MB (`0` = unlimited)                               |
+| Env var                                       | Default                                       | What it does                                                                                          |
+| --------------------------------------------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `KINGLET_PORT`                                | `3000`                                        | HTTP port                                                                                             |
+| `KINGLET_HOST`                                | _(all interfaces)_                            | Bind address; set `127.0.0.1` for a loopback-only listener                                            |
+| `KINGLET_STORAGE`                             | `auto`                                        | `sqlite`, `libsql`, or `auto` (picks by db path scheme)                                               |
+| `KINGLET_SEARCH`                              | `substring`                                   | Message search index: `substring` (trigram), `words` (word prefix), or `off`                          |
+| `KINGLET_DB_PATH`                             | `data/kinglet.db` (image: `/data/kinglet.db`) | Plain path or `file:` → local SQLite; `libsql://`/`https://`/`wss://` → remote libSQL                 |
+| `KINGLET_DB_AUTH_TOKEN`                       | —                                             | Auth token for remote libSQL/Turso databases                                                          |
+| `KINGLET_ADMIN_EMAIL`                         | —                                             | Bootstrap administrator email; set together with `KINGLET_ADMIN_PASSWORD` to create the admin at boot |
+| `KINGLET_ADMIN_PASSWORD`                      | —                                             | Bootstrap administrator password; set together with `KINGLET_ADMIN_EMAIL` to create the admin at boot |
+| `BETTER_AUTH_SECRET`                          | _(generated, persisted)_                      | Session signing secret; required with a remote database (Turso) or several instances                  |
+| `KINGLET_SECRET_KEY`                          | —                                             | Encrypts stored channel secrets; required to add or change notification channels                      |
+| `KINGLET_TRUSTED_PROXIES`                     | —                                             | CIDRs allowed to set `X-Forwarded-For`                                                                |
+| `KINGLET_ALLOW_PRIVATE_WEBHOOKS`              | —                                             | Allow private/internal webhook targets (SSRF escape hatch)                                            |
+| `KINGLET_SMTP_HOST`                           | —                                             | SMTP server for email channels; email channels are off without it                                     |
+| `KINGLET_SMTP_FROM`                           | —                                             | Sender for email channels, e.g. `Kinglet <alerts@example.com>` (required with host)                   |
+| `KINGLET_SMTP_PORT`                           | `587` (`465` when secure)                     | SMTP port                                                                                             |
+| `KINGLET_SMTP_SECURE`                         | on for port 465                               | TLS from the first byte; otherwise STARTTLS when the server offers it                                 |
+| `KINGLET_SMTP_USER` / `KINGLET_SMTP_PASSWORD` | —                                             | SMTP login (the password is env-only and never stored)                                                |
+| `KINGLET_SMTP_REQUIRE_TLS`                    | on when a user is set                         | Refuse to send without TLS; set `0` for a trusted local relay                                         |
+| `KINGLET_MCP_ALLOW_MONITOR_WRITES`            | —                                             | Allow MCP keys to create/update/delete monitors; off by default                                       |
+| `KINGLET_SESSION_DAYS`                        | `30`                                          | Web session lifetime                                                                                  |
+| `KINGLET_BASE_URL`                            | —                                             | Public URL, used for deep links in alert notifications                                                |
+| `KINGLET_TIMEZONE`                            | system TZ                                     | Default timezone for backup and archive schedules                                                     |
+| `KINGLET_BACKUP_S3_BUCKET`                    | —                                             | Bucket for snapshots; backups are enabled when this and the next three are set                        |
+| `KINGLET_BACKUP_S3_ENDPOINT`                  | —                                             | S3-compatible endpoint (R2/MinIO/B2); HTTPS required except loopback                                  |
+| `KINGLET_BACKUP_S3_REGION`                    | `auto`                                        | Region; `auto` for Cloudflare R2                                                                      |
+| `KINGLET_BACKUP_S3_ACCESS_KEY_ID`             | —                                             | Least-privilege access key                                                                            |
+| `KINGLET_BACKUP_S3_SECRET_ACCESS_KEY`         | —                                             | Secret key (never stored in the database)                                                             |
+| `KINGLET_BACKUP_S3_SESSION_TOKEN`             | —                                             | Optional temporary credential token                                                                   |
+| `KINGLET_BACKUP_S3_PREFIX`                    | `kinglet`                                     | Object prefix inside the bucket                                                                       |
+| `KINGLET_BACKUP_S3_FORCE_PATH_STYLE`          | `false`                                       | `true` for most MinIO setups                                                                          |
+| `KINGLET_BACKUP_S3_SSE`                       | `AES256`                                      | Server-side encryption: `AES256`, `aws:kms`, or `none`                                                |
+| `KINGLET_BACKUP_S3_KMS_KEY_ID`                | —                                             | Required when `KINGLET_BACKUP_S3_SSE=aws:kms`                                                         |
+| `KINGLET_BACKUP_PASSPHRASE`                   | —                                             | Optional age passphrase; when set, restores require age-encrypted snapshots                           |
+| `KINGLET_BACKUP_MANIFEST_SECRET`              | S3 secret                                     | Stable HMAC key for snapshot manifests; set a dedicated value for credential rotation                 |
+| `KINGLET_BACKUP_ALLOW_UNSIGNED_MANIFESTS`     | `0`                                           | Legacy compatibility for manifests written before signing; leave off for new setups                   |
+| `KINGLET_BACKUP_ALLOW_UNENCRYPTED_SNAPSHOTS`  | `0`                                           | Legacy: unencrypted snapshots and archive parts while a passphrase is configured                      |
+| `KINGLET_BACKUP_MAX_SNAPSHOT_MB`              | `8192`                                        | Absolute restore size cap in MiB; larger snapshots are rejected before download                       |
+| `KINGLET_BACKUP_PART_SIZE_MB`                 | `8`                                           | Multipart part size in MiB (minimum 5)                                                                |
+| `KINGLET_RETENTION_DAYS`                      | `14`                                          | Delete events older than this                                                                         |
+| `KINGLET_ALERT_RETENTION_DAYS`                | `90`                                          | Delete alert history older than this                                                                  |
+| `KINGLET_MAX_EVENTS_PER_PROJECT`              | `1000000`                                     | Hard cap on retained events per project (`0` = unlimited)                                             |
+| `KINGLET_MAX_PROJECT_DB_MB`                   | `1024`                                        | Cap on a project's on-disk event size, indexes included (`0` = unlimited)                             |
+| `KINGLET_MAX_DB_MB`                           | `4096`                                        | Hard cap on local database size in MB (`0` = unlimited)                                               |
 
-On first boot, or if the database has no administrator, Kinglet creates one from
-`KINGLET_ADMIN_EMAIL` / `KINGLET_ADMIN_PASSWORD`. If no password is set, one is
-generated and printed to the console; for a local database it is also written to
-`admin-password.txt` next to the database. If an account with that email already
+On first boot on a fresh database (zero users), Kinglet opens a setup screen in
+the UI when `KINGLET_ADMIN_EMAIL` and `KINGLET_ADMIN_PASSWORD` are not both set.
+Set both to create the administrator automatically at boot; recovering an
+existing database that has users but no active administrator also requires
+setting both and restarting. If an account with the configured email already
 exists, it is promoted and keeps its current password. Real ingest integrations
 should use project API keys (`kl_…`) created in **/settings**.
 
@@ -534,11 +534,10 @@ pnpm format     # oxfmt, writes files
 pnpm format:check
 ```
 
-The dev API writes to `apps/api/data/`. On first boot, or whenever no
-administrator exists, it creates one and prints the credentials (the password is
-also saved to `apps/api/data/admin-password.txt` for a local database — set
-`KINGLET_ADMIN_EMAIL` / `KINGLET_ADMIN_PASSWORD` before the first run to choose
-your own). Sign in at `http://localhost:5173`.
+The dev API writes to `apps/api/data/`. On first boot with no administrator, the
+UI shows an onboarding screen where you create the first admin account. Set
+`KINGLET_ADMIN_EMAIL` and `KINGLET_ADMIN_PASSWORD` before the first run to create
+the administrator automatically instead. Sign in at `http://localhost:5173`.
 
 ### Tests
 

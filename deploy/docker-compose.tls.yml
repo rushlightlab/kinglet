@@ -13,8 +13,9 @@
 #   build: ..
 #   image: kinglet:latest
 #
-# Set KINGLET_ADMIN_EMAIL / KINGLET_ADMIN_PASSWORD (or read the generated
-# password from the container logs) when no administrator exists.
+# Set both KINGLET_ADMIN_EMAIL / KINGLET_ADMIN_PASSWORD to create the first
+# administrator at boot, or leave them unset to use the first-run onboarding
+# screen in the UI.
 
 services:
   kinglet:
