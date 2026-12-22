@@ -6,7 +6,7 @@ conflicts with an explicit request from the user, ask first.
 
 ## TL;DR
 
-- Node **26+**, pnpm **12.21.0** (see `package.json`).
+- Node **26+**, pnpm **12.30.1** (see `package.json`).
 - Never push, merge, tag, deploy, change GitHub settings, or rotate secrets
   without explicit user approval. This repository is intentionally local-first
   during pre-release work.
