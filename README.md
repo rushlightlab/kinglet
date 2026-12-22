@@ -44,7 +44,7 @@ On first boot the UI opens a setup screen where you create the administrator
 account. Set `KINGLET_ADMIN_EMAIL` and `KINGLET_ADMIN_PASSWORD` on the container
 to create that administrator automatically at boot instead — both are required,
 and they only apply while no administrator exists. For a public server, set
-`KINGLET_BASE_URL` to your HTTPS origin and pin a release tag such as `:0.5.0`
+`KINGLET_BASE_URL` to your HTTPS origin and pin a release tag such as `:0.6.0`
 instead of `:latest`.
 
 Then go to **/settings → projects & keys**, create an API key (`kl_…`, scopes
@@ -599,8 +599,8 @@ publish from `main`. The workflow verifies the tag, runs the build and typecheck
 and waits for approval from the `release` environment before pushing.
 
 ```bash
-git tag v0.5.0 -m "Kinglet v0.5.0"
-git push origin v0.5.0
+git tag v0.6.0 -m "Kinglet v0.6.0"
+git push origin v0.6.0
 ```
 
 The docs changelog and landing version badge are generated from GitHub

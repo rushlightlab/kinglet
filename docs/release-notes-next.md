@@ -1,10 +1,11 @@
-# Release notes draft: next release
+# Release notes: 0.6.0
 
-Paste the section below into the GitHub Release body when the next version is
-tagged; the docs changelog is generated from that body. The full list of
-breaking changes with fixes lives on the docs site at `/upgrading/`.
+Paste the section below into the GitHub Release body for `v0.6.0`. The full
+list of breaking changes with fixes lives on the docs site at `/upgrading/`.
 
 ---
+
+## Kinglet 0.6.0
 
 ### Before you upgrade
 
@@ -12,6 +13,12 @@ breaking changes with fixes lives on the docs site at `/upgrading/`.
 - **Docker Compose now publishes port 8080 on loopback only** (`127.0.0.1:8080:3000`), because Docker-published ports bypass host firewalls. Put a TLS proxy in front, or change the mapping back if other machines must connect directly.
 - **First boot rewrites per-event storage sizes** (migration 0013). `KINGLET_MAX_PROJECT_DB_MB` is now charged from each project's own rows, search index included, so other projects can't push yours over its cap. Projects near their cap may cross it; raise the cap if needed. Back up before upgrading.
 - **The MCP server needs HTTPS** for any host other than localhost (`KINGLET_MCP_ALLOW_INSECURE_HTTP=1` for trusted private networks), and the MCP server and SDKs no longer follow redirects: point `KINGLET_URL` at the final address.
+
+### New
+
+- **First-run onboarding**: fresh installs with no users show a setup screen in the UI to create the first administrator, and sign you in when it's done. Set both `KINGLET_ADMIN_EMAIL` and `KINGLET_ADMIN_PASSWORD` to create the administrator at boot instead.
+- **Remembered log view**: the time window, refresh cadence, Live tail, and Follow toggle are saved in the browser's `localStorage` and restored on reload or in a new tab (cleared on sign-out).
+- **UI fixes**: responsive mobile header and page tabs, stacked card headers on phones, pinned table action columns that stay visible while wide tables scroll, and a mobile-friendly MCP key secret/client-config dialog.
 
 ### Breaking changes
 
@@ -37,3 +44,9 @@ breaking changes with fixes lives on the docs site at `/upgrading/`.
 - Snapshots no longer contain session or verification tokens; restore downloads stop at the manifest size.
 - Notification text drops C1 controls and bidi overrides, Slack escapes `&`, and the 6to4 relay range is blocked.
 - Release workflows publish only commits that are already on `main`.
+
+### Images and packages
+
+- `ghcr.io/rushlightlab/kinglet:0.6.0`
+- `@kinglet/mcp@0.6.0`, `@kinglet/sdk-node@0.6.0`
+- `rushlightlab/kinglet` 0.6.0 on Packagist
