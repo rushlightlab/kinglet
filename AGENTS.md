@@ -430,6 +430,8 @@ with force-pushes and deletion blocked. Do not modify or bypass the ruleset.
 
 ### Release flow
 
+See [`RELEASE.md`](./RELEASE.md) for the end-to-end release checklist.
+
 1. Land changes on `next` through focused PRs; CI runs format check, lint,
    typecheck, and build.
 2. Open `next` -> `main`, merge only after CI is green and review is complete.
@@ -497,4 +499,4 @@ explicit approval.
 - Snapshots, archive, and restore: `apps/api/src/backups/`, `archive/`, `restore/`.
 - MCP server and machine keys: `packages/mcp/`, `apps/api/src/auth/apikeys.ts`.
 - Storage/schema/migrations: `apps/api/src/storage/` and `apps/api/drizzle/`.
-- CI/release: `.github/workflows/`, `Dockerfile`, `docker-compose.yml`, `deploy/`.
+- CI/release: `.github/workflows/`, `RELEASE.md`, `Dockerfile`, `docker-compose.yml`, `deploy/`.

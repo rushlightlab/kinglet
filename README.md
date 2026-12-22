@@ -593,6 +593,8 @@ Then in `/monitors`, point a channel at `http://localhost:3999/hook` and hit
 
 ### Releasing images
 
+See [RELEASE.md](./RELEASE.md) for the full release checklist.
+
 `.github/workflows/docker.yml` publishes multi-arch images (amd64 + arm64) to
 GHCR from `vX.Y.Z` tags only: `:X.Y.Z`, `:X.Y`, and `:latest`. It does not
 publish from `main`. The workflow verifies the tag, runs the build and typecheck,
