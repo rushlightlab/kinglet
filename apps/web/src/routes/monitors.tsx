@@ -388,7 +388,7 @@ function MonitorsPage() {
                   <TableHead className="hidden md:table-cell">query</TableHead>
                   <TableHead className="hidden lg:table-cell">channels</TableHead>
                   <TableHead>last alert</TableHead>
-                  <TableHead className="w-10 pr-4">
+                  <TableHead className="k-table-actions w-10 pr-4">
                     <span className="sr-only">actions</span>
                   </TableHead>
                 </TableRow>
@@ -474,7 +474,7 @@ function MonitorsPage() {
                           <span className="text-[10px] text-mist-faint">—</span>
                         )}
                       </TableCell>
-                      <TableCell className="pr-4 text-right">
+                      <TableCell className="k-table-actions pr-4 text-right">
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button

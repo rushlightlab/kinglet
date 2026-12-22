@@ -1,4 +1,4 @@
-import { and, count, eq, inArray, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import { bodyLimit } from "hono/body-limit";
 import { Hono } from "hono";
@@ -62,7 +62,7 @@ import {
   setUserRole,
   updateUserName,
 } from "./auth/user-admin.ts";
-import { publishEvents, subscribeEvents } from "./bus.ts";
+import { publishEvents, subscribeProjectEvents } from "./bus.ts";
 import { passwordProblem } from "./auth/password.ts";
 import { buildVocabulary } from "./field-vocabulary.ts";
 import type { Vocabulary } from "./field-vocabulary.ts";
@@ -96,6 +96,26 @@ import * as schema from "./storage/schema.ts";
 import type { Storage } from "./storage/index.ts";
 import { localDbBytes, invalidateDbSizeCache } from "./storage/db-size.ts";
 import { toClientEvent } from "./types.ts";
+import type { StoredEvent } from "./types.ts";
+
+interface SerializedSseEvent {
+  payload: string;
+  bytes: number;
+}
+
+const ssePayloadCache = new WeakMap<StoredEvent, SerializedSseEvent>();
+
+function serializeSseEvent(row: StoredEvent): SerializedSseEvent {
+  const cached = ssePayloadCache.get(row);
+
+  if (cached) return cached;
+  const payload = JSON.stringify(toClientEvent(row));
+  const entry: SerializedSseEvent = { payload, bytes: Buffer.byteLength(payload) };
+
+  ssePayloadCache.set(row, entry);
+
+  return entry;
+}
 
 const MAX_BATCH = 10000;
 const MAX_STREAMS = 200;
@@ -181,6 +201,12 @@ function allowIngest(auth: AuthInfo): boolean {
   const window = ingestWindows.get(id);
 
   if (!window || now > window.resetAt) {
+    if (ingestWindows.size >= 256) {
+      for (const [key, entry] of ingestWindows) {
+        if (now > entry.resetAt) ingestWindows.delete(key);
+      }
+    }
+
     ingestWindows.set(id, { count: 1, resetAt: now + 60_000 });
 
     return true;
@@ -193,77 +219,43 @@ function allowIngest(auth: AuthInfo): boolean {
 }
 
 /**
- * On-disk bytes per counted event byte, from the database's used pages over
- * the sum of every project's counted bytes. At least 1; cached for 30 s. Below
- * 8 MiB of events the fixed schema overhead would dominate the ratio, so 1 is
- * used there.
+ * Stored-event counts and bytes are cached for 30s so per-batch quota checks
+ * do not hit `project_usage` on every ingest request.
  */
-const AMPLIFICATION_MIN_COUNTED_BYTES = 8 * 1_048_576;
-let amplificationCache: { value: number; expiresAt: number } | null = null;
+const projectUsageCache = new Map<string, { events: number; bytes: number; expiresAt: number }>();
 
-async function storageAmplification(storage: Storage): Promise<number> {
+async function projectUsageSnapshot(
+  storage: Storage,
+  projectId: string,
+): Promise<{ events: number; bytes: number }> {
   const now = Date.now();
+  const cached = projectUsageCache.get(projectId);
 
-  if (amplificationCache && amplificationCache.expiresAt > now) return amplificationCache.value;
-
-  let value = 1;
-
-  try {
-    const counted = await storage.db.all<{ n: number | null }>(
-      sql`SELECT sum(bytes) AS n FROM project_usage`,
-    );
-
-    const countedBytes = Number(counted[0]?.n ?? 0);
-
-    if (countedBytes >= AMPLIFICATION_MIN_COUNTED_BYTES) {
-      const pages = await storage.db.all<{ used: number; size: number }>(
-        sql`SELECT (SELECT page_count FROM pragma_page_count()) - (SELECT freelist_count FROM pragma_freelist_count()) AS used, (SELECT page_size FROM pragma_page_size()) AS size`,
-      );
-
-      const usedBytes = Number(pages[0]?.used ?? 0) * Number(pages[0]?.size ?? 0);
-
-      if (Number.isFinite(usedBytes) && usedBytes > countedBytes) value = usedBytes / countedBytes;
-    }
-  } catch {
-    // Remote databases may not expose page counts; fall back to raw bytes.
-    value = 1;
-  }
-
-  amplificationCache = { value, expiresAt: now + 30_000 };
-
-  return value;
-}
-
-/**
- * Stored-event counts are cached for 30s so per-batch quota checks do not run
- * a COUNT on the hot ingest path every time.
- */
-const projectCountCache = new Map<string, { value: number; expiresAt: number }>();
-
-async function projectEventCount(storage: Storage, projectId: string): Promise<number> {
-  const now = Date.now();
-  const cached = projectCountCache.get(projectId);
-
-  if (cached && cached.expiresAt > now) return cached.value;
+  if (cached && cached.expiresAt > now) return { events: cached.events, bytes: cached.bytes };
 
   // Trigger-maintained, so this is a primary-key lookup rather than a COUNT(*)
   // over every stored event in the project.
   const rows = await storage.db
-    .select({ n: schema.projectUsage.events })
+    .select({ events: schema.projectUsage.events, bytes: schema.projectUsage.bytes })
     .from(schema.projectUsage)
     .where(eq(schema.projectUsage.projectId, projectId))
     .limit(1);
 
-  const value = Number(rows[0]?.n ?? 0);
-  projectCountCache.set(projectId, { value, expiresAt: now + 30_000 });
+  const events = Number(rows[0]?.events ?? 0);
+  const bytes = Number(rows[0]?.bytes ?? 0);
 
-  return value;
+  projectUsageCache.set(projectId, { events, bytes, expiresAt: now + 30_000 });
+
+  return { events, bytes };
 }
 
-function bumpProjectCount(projectId: string, inserted: number): void {
-  const cached = projectCountCache.get(projectId);
+function bumpProjectUsage(projectId: string, insertedEvents: number, insertedBytes: number): void {
+  const cached = projectUsageCache.get(projectId);
 
-  if (cached) cached.value += inserted;
+  if (cached) {
+    cached.events += insertedEvents;
+    cached.bytes += insertedBytes;
+  }
 }
 
 /** The UI's words for monitor kinds, so a table search finds "spike" or "silence". */
@@ -656,6 +648,7 @@ export function registerRoutes(
       await tx.delete(schema.archiveParts).where(eq(schema.archiveParts.projectId, id));
       await tx.delete(schema.projects).where(eq(schema.projects.id, id));
     });
+    projectUsageCache.delete(id);
     await engine.refresh();
 
     return c.json({ ok: true });
@@ -714,6 +707,22 @@ export function registerRoutes(
       return c.json({ error: err instanceof Error ? err.message : "could not create user" }, 400);
     }
   });
+
+  /**
+   * Second offboarding sweep, after the authority change has committed. The
+   * pre-change sweep stays authoritative for the response; this one only
+   * catches creates that raced it, so a failure is logged, not returned.
+   */
+  async function sweepOwnedKeysAfter(userId: string, reason: string): Promise<void> {
+    try {
+      const revoked = await deleteApiKeysByOwner(storage, userId);
+
+      if (revoked > 0)
+        console.log(`[kinglet] revoked ${revoked} late API key(s) for ${reason} user ${userId}`);
+    } catch {
+      console.warn(`[kinglet] could not re-sweep API keys for ${reason} user ${userId}`);
+    }
+  }
 
   app.patch("/v1/users/:id", async (c) => {
     const denied = requirePermission(c, "users.write");
@@ -794,6 +803,19 @@ export function registerRoutes(
       } catch (err) {
         return c.json({ error: err instanceof Error ? err.message : "could not change role" }, 400);
       }
+
+      // Sweep again once the new role is committed: a key create authorized
+      // under the old role can insert after the first sweep.
+      if (demotion) await sweepOwnedKeysAfter(userId, "demoted");
+
+      // Viewers cannot clear logs; drop the grant so a later re-promotion
+      // does not silently bring it back.
+      if (role === "viewer") {
+        await storage.db
+          .update(schema.projectMembers)
+          .set({ canClearLogs: false })
+          .where(eq(schema.projectMembers.userId, userId));
+      }
     }
 
     if (disabled !== undefined) {
@@ -819,6 +841,10 @@ export function registerRoutes(
           400,
         );
       }
+
+      // Keys minted between the first sweep and the ban would otherwise
+      // authenticate again after an unban.
+      if (disabled) await sweepOwnedKeysAfter(userId, "disabled");
     }
 
     const updated = await getUserById(storage, userId);
@@ -1335,9 +1361,9 @@ export function registerRoutes(
     }
 
     if (config.maxEventsPerProject > 0) {
-      const stored = await projectEventCount(storage, projectId);
+      const usage = await projectUsageSnapshot(storage, projectId);
 
-      if (stored >= config.maxEventsPerProject) {
+      if (usage.events >= config.maxEventsPerProject) {
         return c.json(
           {
             error:
@@ -1377,28 +1403,47 @@ export function registerRoutes(
 
     const contentType = (c.req.header("content-type") ?? "").toLowerCase();
     const text = await c.req.text();
-    const raws: JsonValue[] = [];
+    const now = Date.now();
+    const normalized: Normalized[] = [];
+    const errors: string[] = [];
     let parseErrors = 0;
     let truncated = false;
 
-    const pushRaw = (value: JsonValue): void => {
-      if (raws.length < MAX_BATCH) raws.push(value);
-      else truncated = true;
+    const pushNormalized = (value: JsonValue): void => {
+      const result = normalizeEvent(value, now);
+
+      if (result.ok) normalized.push(result.value);
+      else errors.push(result.error);
     };
 
     if (contentType.includes("ndjson")) {
-      for (const line of text.split(/\r?\n/)) {
-        const trimmed = line.trim();
+      let rawCount = 0;
+      let start = 0;
+      const len = text.length;
+
+      while (start <= len) {
+        const nl = text.indexOf("\n", start);
+        const end = nl === -1 ? len : nl;
+        const lineEnd = end > start && text.charCodeAt(end - 1) === 13 ? end - 1 : end;
+        const trimmed = text.slice(start, lineEnd).trim();
+
+        start = nl === -1 ? len + 1 : nl + 1;
 
         if (!trimmed) continue;
 
-        if (raws.length >= MAX_BATCH) {
+        if (rawCount >= MAX_BATCH) {
           truncated = true;
           break;
         }
 
+        // Every non-empty line counts toward the batch cap whether or not it
+        // parses; otherwise a body of invalid lines costs one throwing
+        // JSON.parse per line and stalls the shared event loop.
+        rawCount++;
+
         try {
-          raws.push(JSON.parse(trimmed));
+          const parsed: JsonValue = JSON.parse(trimmed);
+          pushNormalized(parsed);
         } catch {
           parseErrors++;
         }
@@ -1414,52 +1459,39 @@ export function registerRoutes(
 
       if (Array.isArray(parsed)) {
         truncated = parsed.length > MAX_BATCH;
+        const limit = Math.min(parsed.length, MAX_BATCH);
 
-        for (let i = 0; i < Math.min(parsed.length, MAX_BATCH); i++) {
+        for (let i = 0; i < limit; i++) {
           const value = parsed[i];
 
-          if (value !== undefined) pushRaw(value);
+          if (value !== undefined) pushNormalized(value);
         }
       } else if (isJsonObject(parsed) && Array.isArray(parsed.events)) {
         const list = parsed.events;
         truncated = list.length > MAX_BATCH;
+        const limit = Math.min(list.length, MAX_BATCH);
 
-        for (let i = 0; i < Math.min(list.length, MAX_BATCH); i++) {
+        for (let i = 0; i < limit; i++) {
           const value = list[i];
 
-          if (value !== undefined) pushRaw(value);
+          if (value !== undefined) pushNormalized(value);
         }
       } else {
-        pushRaw(parsed);
+        pushNormalized(parsed);
       }
     }
 
-    const normalized: Normalized[] = [];
-    const errors: string[] = [];
-
-    for (const raw of raws) {
-      const result = normalizeEvent(raw);
-
-      if (result.ok) normalized.push(result.value);
-      else errors.push(result.error);
-    }
+    let incomingBytes = 0;
 
     if (config.maxProjectBytes > 0 && normalized.length > 0) {
-      const incomingBytes = normalized.reduce((sum, event) => sum + eventSizeBytes(event), 0);
+      // Usage already holds each row's estimated on-disk size, indexes
+      // included (eventSizeBytes), so a project is charged only for its own
+      // rows and another tenant's data cannot push it over its quota.
+      for (const event of normalized) incomingBytes += eventSizeBytes(event);
 
-      const usage = await storage.db
-        .select({ bytes: schema.projectUsage.bytes })
-        .from(schema.projectUsage)
-        .where(eq(schema.projectUsage.projectId, projectId))
-        .limit(1);
+      const usage = await projectUsageSnapshot(storage, projectId);
 
-      // Usage counts raw column bytes; the search index and the other indexes
-      // add several times that on disk. Scale by the database's measured
-      // ratio so a project at its quota cannot fill the shared database cap.
-      const amplification = await storageAmplification(storage);
-      const storedBytes = Number(usage[0]?.bytes ?? 0) * amplification;
-
-      if (storedBytes + incomingBytes * amplification > config.maxProjectBytes) {
+      if (usage.bytes + incomingBytes > config.maxProjectBytes) {
         return c.json(
           {
             error:
@@ -1477,7 +1509,7 @@ export function registerRoutes(
       authInfo.kind === "key" ? authInfo.keyId : null,
     );
 
-    bumpProjectCount(projectId, rows.length);
+    bumpProjectUsage(projectId, rows.length, incomingBytes);
     publishEvents(rows);
 
     if (rows.length === 0 && errors.length + parseErrors > 0) {
@@ -1644,7 +1676,7 @@ export function registerRoutes(
         .where(eq(schema.archiveParts.projectId, projectId));
     }
 
-    projectCountCache.delete(projectId);
+    projectUsageCache.delete(projectId);
     invalidateDbSizeCache();
     console.log(
       `[kinglet] cleared ${deleted} event(s) from project ${projectId}` +
@@ -1818,12 +1850,16 @@ export function registerRoutes(
     projectId: string,
     range: { from: number; to: number },
   ): Promise<Vocabulary & { from: number; to: number }> {
-    const rows = await storage.queryEvents({
-      projectId,
-      filter: buildWhere(parseFilters(""), range, projectId, storage.searchMode),
-      limit: FIELD_SAMPLE_EVENTS,
-      cursor: null,
-    });
+    const rows = await storage.db
+      .select({
+        fields: schema.events.fields,
+        service: schema.events.service,
+        env: schema.events.env,
+      })
+      .from(schema.events)
+      .where(buildWhere(parseFilters(""), range, projectId, storage.searchMode))
+      .orderBy(desc(schema.events.ts), desc(schema.events.id))
+      .limit(FIELD_SAMPLE_EVENTS);
 
     return { ...range, ...buildVocabulary(rows) };
   }
@@ -1877,14 +1913,21 @@ export function registerRoutes(
       storage.searchMode,
     );
 
-    // Total and grouped counts are intentionally separate reads. A concurrent
-    // ingest can make `total` differ from the sum of `groups` transiently.
-    const total = await storage.countEvents(filter);
+    if (groupBy === undefined) {
+      const total = await storage.countEvents(filter);
 
-    if (groupBy === undefined) return c.json({ from, to, total });
+      return c.json({ from, to, total });
+    }
 
     const limit = clampInt(c.req.query("limit"), DEFAULT_AGGREGATE_GROUPS, 1, MAX_AGGREGATE_GROUPS);
-    const grouped = await storage.groupEventCounts(filter, groupBy, limit);
+
+    // Total and grouped counts are intentionally separate reads. A concurrent
+    // ingest can make `total` differ from the sum of `groups` transiently.
+    const [total, grouped] = await Promise.all([
+      storage.countEvents(filter),
+      storage.groupEventCounts(filter, groupBy, limit),
+    ]);
+
     const groups = toAggregateGroups(grouped.groups);
 
     if (grouped.truncated) {
@@ -2021,13 +2064,11 @@ export function registerRoutes(
         return false;
       };
 
-      const unsubscribe = subscribeEvents((rows) => {
+      const unsubscribe = subscribeProjectEvents(projectId, (rows) => {
         if (closed) return;
 
         for (const row of rows) {
           if (closed) return;
-
-          if (row.projectId !== projectId) continue;
 
           if (!matchesEvent(f, row)) continue;
 
@@ -2037,8 +2078,7 @@ export function registerRoutes(
             return;
           }
 
-          const payload = JSON.stringify(toClientEvent(row));
-          const bytes = Buffer.byteLength(payload);
+          const { payload, bytes } = serializeSseEvent(row);
 
           if (pendingBytes + bytes > MAX_PENDING_BYTES) {
             fail(new Error("slow consumer — stream dropped"));
@@ -2107,6 +2147,12 @@ export function registerRoutes(
       return MONITOR_TEST_COOLDOWN_MS - (now - last);
     }
 
+    if (monitorTestLocks.size >= 128) {
+      for (const [entryKey, timestamp] of monitorTestLocks) {
+        if (now - timestamp >= MONITOR_TEST_COOLDOWN_MS) monitorTestLocks.delete(entryKey);
+      }
+    }
+
     monitorTestLocks.set(key, now);
 
     return null;
@@ -2134,7 +2180,17 @@ export function registerRoutes(
       return c.json({ error: "type must be webhook, discord, or slack" }, 400);
     }
 
-    const urlError = validateWebhookUrl(url, config.allowPrivateWebhooks);
+    // The private-webhook escape hatch is for destinations an administrator
+    // configures. Only callers who may set destinations get private reach;
+    // otherwise a member could probe internal hosts through test sends.
+    const testAuth = getAuth(c);
+
+    const allowPrivate =
+      config.allowPrivateWebhooks &&
+      testAuth.kind === "user" &&
+      can(testAuth, "notifications.write");
+
+    const urlError = validateWebhookUrl(url, allowPrivate);
 
     if (urlError) return c.json({ error: urlError }, 400);
 
@@ -2164,7 +2220,7 @@ export function registerRoutes(
           summary: "Test notification from Kinglet — your channel works.",
           firedAt: Date.now(),
         },
-        { allowPrivate: config.allowPrivateWebhooks },
+        { allowPrivate },
       );
 
       return c.json({ ok: true });

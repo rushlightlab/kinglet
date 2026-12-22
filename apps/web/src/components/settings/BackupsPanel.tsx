@@ -1113,7 +1113,7 @@ export default function BackupsPanel() {
                     <TableHead className="hidden sm:table-cell">contents</TableHead>
                     <TableHead>enc.</TableHead>
                     <TableHead>state</TableHead>
-                    <TableHead className="text-right">actions</TableHead>
+                    <TableHead className="k-table-actions text-right">actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -1161,7 +1161,7 @@ export default function BackupsPanel() {
                         <TableCell>
                           <SnapshotStateBadge snapshot={snapshot} />
                         </TableCell>
-                        <TableCell className="text-right">
+                        <TableCell className="k-table-actions text-right">
                           {busy ? (
                             <Spinner className="ml-auto" />
                           ) : (

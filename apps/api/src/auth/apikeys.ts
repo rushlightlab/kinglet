@@ -280,14 +280,29 @@ export async function verifyApiKey(
   if (!isApi && !isMcp) return null;
 
   const rows = await storage.db
-    .select()
+    .select({
+      key: schema.apiKeys,
+      ownerId: schema.user.id,
+      ownerBanned: schema.user.banned,
+      ownerRole: schema.user.role,
+      ownerMembership: schema.projectMembers.id,
+    })
     .from(schema.apiKeys)
+    .leftJoin(schema.user, eq(schema.user.id, schema.apiKeys.createdBy))
+    .leftJoin(
+      schema.projectMembers,
+      and(
+        eq(schema.projectMembers.userId, schema.apiKeys.createdBy),
+        eq(schema.projectMembers.projectId, schema.apiKeys.projectId),
+      ),
+    )
     .where(eq(schema.apiKeys.keyHash, sha256hex(plaintext)))
     .limit(1);
 
-  const row = rows[0];
+  const match = rows[0];
 
-  if (!row) return null;
+  if (!match) return null;
+  const row = match.key;
   const keyType = rowKeyType(row);
 
   if (!keyType) return null;
@@ -298,16 +313,20 @@ export async function verifyApiKey(
 
   // Keys are bound to their creator's lifecycle. Revocation on demotion is
   // explicit, but this also closes deleted-user and banned-user windows.
+  if (row.createdBy && (!match.ownerId || match.ownerBanned === true)) {
+    return null;
+  }
+
+  // A key never outlives its creator's authority to mint it. The offboarding
+  // sweeps can be outrun by a create that was authorized just before a
+  // demotion, so check the owner's current role and membership here too:
+  // admins may hold keys for any project, members only for projects they
+  // still belong to, and nobody else may hold keys at all.
   if (row.createdBy) {
-    const owners = await storage.db
-      .select({ id: schema.user.id, banned: schema.user.banned })
-      .from(schema.user)
-      .where(eq(schema.user.id, row.createdBy))
-      .limit(1);
+    const role = match.ownerRole;
+    const allowed = role === "admin" || (role === "member" && match.ownerMembership !== null);
 
-    const owner = owners[0];
-
-    if (!owner || owner.banned === true) return null;
+    if (!allowed) return null;
   }
 
   const id = row.id;

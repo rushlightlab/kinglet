@@ -60,16 +60,14 @@ export class McpStdioClient {
   readonly stderrLines: string[] = [];
 
   private readonly child: ChildProcessWithoutNullStreams;
-  private readonly ready: Promise<void>;
   private readonly pending = new Map<number, PendingCall>();
   private readonly exitPromise: Promise<void>;
   private readonly stderrWaiters = new Set<() => void>();
   private nextId = 1;
   private exited = false;
 
-  private constructor(child: ChildProcessWithoutNullStreams, ready: Promise<void>) {
+  private constructor(child: ChildProcessWithoutNullStreams) {
     this.child = child;
-    this.ready = ready;
     this.exitPromise = new Promise<void>((resolve) => {
       child.once("exit", () => resolve());
       child.once("error", () => resolve());
@@ -122,7 +120,7 @@ export class McpStdioClient {
       child.once("error", reject);
     });
 
-    const client = new McpStdioClient(child, ready);
+    const client = new McpStdioClient(child);
 
     try {
       await ready;

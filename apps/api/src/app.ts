@@ -2,7 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import { Hono } from "hono";
+import type { MiddlewareHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { bodyLimit } from "hono/body-limit";
 import { deleteApiKeysByOwner } from "./auth/apikeys.ts";
@@ -10,6 +12,7 @@ import { authMiddleware } from "./auth/middleware.ts";
 import type { AppEnv } from "./auth/middleware.ts";
 import type { KingletAuth } from "./auth/auth.ts";
 import { passwordProblem } from "./auth/password.ts";
+import { registerSetupRoutes } from "./auth/setup-routes.ts";
 import type { Config } from "./env.ts";
 import type { ArchiveEngine } from "./archive/engine.ts";
 import { registerArchiveRoutes } from "./archive/routes.ts";
@@ -30,6 +33,14 @@ import type { JsonValue } from "./json.ts";
 import * as schema from "./storage/schema.ts";
 import { configureSecrets } from "./secrets.ts";
 import type { Storage } from "./storage/index.ts";
+
+/** Better Auth endpoints reachable over HTTP; everything else under /api/auth is 404. */
+const BETTER_AUTH_PATHS = new Set([
+  "/api/auth/sign-in/email",
+  "/api/auth/sign-out",
+  "/api/auth/get-session",
+  "/api/auth/change-password",
+]);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -95,7 +106,7 @@ export function createApp(options: CreateAppOptions): Hono<AppEnv> {
     return c.json({ error: "internal server error", requestId }, 500);
   });
 
-  app.notFound((c) => c.json({ error: "not found", path: c.req.path }, 404));
+  app.notFound((c) => c.json({ error: "not found" }, 404));
 
   // Small JSON bodies everywhere except ingest; auth endpoints are public.
   const smallJsonLimit = bodyLimit({
@@ -104,17 +115,24 @@ export function createApp(options: CreateAppOptions): Hono<AppEnv> {
   });
 
   app.use("/api/auth/*", smallJsonLimit);
+  app.use("/api/setup", smallJsonLimit);
 
   // Better Auth rate limits by client IP. When no reverse proxy is trusted,
   // derive the IP from the socket ourselves so a client-supplied
   // X-Forwarded-For cannot rotate around the limit.
   if (config.trustedProxies.length === 0) {
-    app.use("/api/auth/*", async (c, next) => {
+    const deriveClientIp: MiddlewareHandler<AppEnv> = async (c, next) => {
       const address = remoteAddressFromEnv(c.env);
+
+      // Never let a client-supplied value stand in for the socket address.
+      c.req.raw.headers.delete("x-kinglet-client-ip");
 
       if (address) c.req.raw.headers.set("x-kinglet-client-ip", address);
       await next();
-    });
+    };
+
+    app.use("/api/auth/*", deriveClientIp);
+    app.use("/api/setup", deriveClientIp);
   }
 
   // CSRF guard for cookie-authenticated mutations. Sibling subdomains are
@@ -122,39 +140,62 @@ export function createApp(options: CreateAppOptions): Hono<AppEnv> {
   // or the same-origin request marker that cross-site forms cannot send.
   const allowedOrigins = (() => {
     const origins = new Set<string>();
+    let baseHost = "";
 
     try {
-      origins.add(new URL(config.baseUrl ?? `http://localhost:${config.port}`).origin);
+      const base = new URL(config.baseUrl ?? `http://localhost:${config.port}`);
+      origins.add(base.origin);
+      baseHost = base.hostname;
     } catch {
       // ignore invalid base URL
     }
 
-    for (const host of ["localhost", "127.0.0.1"]) {
-      for (const port of [3000, 5173, 8080]) origins.add(`http://${host}:${port}`);
+    // Local dev origins only for a local base URL, matching Better Auth's
+    // trustedOrigins (auth.ts); a public deployment does not accept them.
+    if (baseHost === "localhost" || baseHost === "127.0.0.1") {
+      for (const host of ["localhost", "127.0.0.1"]) {
+        for (const port of [3000, 5173, 8080]) origins.add(`http://${host}:${port}`);
+      }
     }
 
     return origins;
   })();
 
-  app.use("/v1/*", async (c, next) => {
-    const method = c.req.method;
+  const createMutationGuard = (allowBearer: boolean): MiddlewareHandler<AppEnv> => {
+    return async (c, next) => {
+      const method = c.req.method;
 
-    if (method === "GET" || method === "HEAD" || method === "OPTIONS") return next();
-    const hasBearer = (c.req.header("authorization") ?? "").toLowerCase().startsWith("bearer ");
+      if (method === "GET" || method === "HEAD" || method === "OPTIONS") return next();
 
-    if (hasBearer) return next();
-    const origin = c.req.header("origin");
+      if (allowBearer) {
+        // Only a non-empty token counts: an empty one falls back to the session
+        // cookie in authMiddleware, and that request must still pass the guard.
+        const authorization = c.req.header("authorization") ?? "";
 
-    if (origin && !allowedOrigins.has(origin)) {
-      return c.json({ error: "cross-origin request rejected" }, 403);
-    }
+        const hasBearer =
+          authorization.toLowerCase().startsWith("bearer ") && authorization.slice(7).trim() !== "";
 
-    if (c.req.header("x-kinglet-request") !== "1") {
-      return c.json({ error: "missing X-Kinglet-Request header (CSRF guard)" }, 403);
-    }
+        if (hasBearer) return next();
+      }
 
-    await next();
-  });
+      const origin = c.req.header("origin");
+
+      if (origin && !allowedOrigins.has(origin)) {
+        return c.json({ error: "cross-origin request rejected" }, 403);
+      }
+
+      if (c.req.header("x-kinglet-request") !== "1") {
+        return c.json({ error: "missing X-Kinglet-Request header (CSRF guard)" }, 403);
+      }
+
+      await next();
+    };
+  };
+
+  // First-run onboarding is public, so Bearer headers never exempt it from
+  // origin or X-Kinglet-Request checks.
+  app.use("/api/setup", createMutationGuard(false));
+  app.use("/v1/*", createMutationGuard(true));
 
   app.use("/v1/monitors/*", smallJsonLimit);
   app.use("/v1/users/*", smallJsonLimit);
@@ -172,7 +213,11 @@ export function createApp(options: CreateAppOptions): Hono<AppEnv> {
     );
     const requestPath = c.req.path;
 
-    if (requestPath.startsWith("/v1/") || requestPath.startsWith("/api/auth/")) {
+    if (
+      requestPath.startsWith("/v1/") ||
+      requestPath.startsWith("/api/auth/") ||
+      requestPath === "/api/setup"
+    ) {
       c.header("cache-control", "no-store");
     }
   });
@@ -234,7 +279,22 @@ export function createApp(options: CreateAppOptions): Hono<AppEnv> {
       await deleteApiKeysByOwner(storage, session.user.id);
     }
   });
-  app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
+  // Forward only the Better Auth endpoints Kinglet uses. Better Auth keys its
+  // in-memory rate limiter by IP and path, so every unknown path would add a
+  // bucket that each later request has to scan. The raw (undecoded) pathname
+  // is compared so percent-encoded variants are refused too.
+  app.on(["GET", "POST"], "/api/auth/*", async (c) => {
+    if (!BETTER_AUTH_PATHS.has(new URL(c.req.url).pathname)) {
+      return new Response(JSON.stringify({ error: "not found" }), {
+        status: 404,
+        headers: { "content-type": "application/json" },
+      });
+    }
+
+    return auth.handler(c.req.raw);
+  });
+
+  registerSetupRoutes(app, storage, config, auth);
 
   app.use("/v1/*", authMiddleware(storage, auth));
   app.use("/v1/*", async (c, next) => {
@@ -362,6 +422,46 @@ function registerStaticUi(app: Hono<AppEnv>): void {
     [".txt", "text/plain; charset=utf-8"],
   ]);
 
+  const compressible = new Set([".html", ".js", ".css", ".svg", ".json", ".map", ".txt"]);
+  const webDistRoot = webDist.endsWith(path.sep) ? webDist : `${webDist}${path.sep}`;
+
+  interface CachedAsset {
+    body: Buffer;
+    gzip: Buffer | null;
+    contentType: string;
+    etag: string;
+  }
+
+  const assetCache = new Map<string, CachedAsset>();
+
+  function loadAsset(filePath: string): CachedAsset | null {
+    const cached = assetCache.get(filePath);
+
+    if (cached) return cached;
+
+    let stat: fs.Stats;
+
+    try {
+      stat = fs.statSync(filePath);
+    } catch {
+      return null;
+    }
+
+    if (!stat.isFile()) return null;
+    const body = fs.readFileSync(filePath);
+    const ext = path.extname(filePath);
+    const contentType = mimeTypes.get(ext) ?? "application/octet-stream";
+    const gzip = compressible.has(ext) && body.length >= 1024 ? gzipSync(body) : null;
+    const etag = `W/"${body.length}-${Math.trunc(stat.mtimeMs)}"`;
+    const entry: CachedAsset = { body, gzip, contentType, etag };
+
+    assetCache.set(filePath, entry);
+
+    return entry;
+  }
+
+  const indexPath = path.join(webDist, "index.html");
+
   app.get("*", (c) => {
     let pathname = "/";
 
@@ -375,18 +475,14 @@ function registerStaticUi(app: Hono<AppEnv>): void {
     if (pathname === "/v1" || pathname.startsWith("/v1/")) return apiNotFound(c, pathname);
 
     if (pathname.includes("..")) return c.notFound();
-    let filePath = path.join(webDist, pathname.replace(/^\/+/, ""));
+    let candidate = path.resolve(webDist, pathname.replace(/^\/+/, ""));
 
-    if (fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()) {
-      filePath = path.join(filePath, "index.html");
-    }
+    if (candidate !== webDist && !candidate.startsWith(webDistRoot)) return c.notFound();
 
-    if (!fs.existsSync(filePath)) filePath = path.join(webDist, "index.html"); // SPA fallback
+    if (candidate === webDist) candidate = indexPath;
+    const asset = loadAsset(candidate) ?? loadAsset(indexPath);
 
-    if (!fs.existsSync(filePath)) return c.notFound();
-    const body = fs.readFileSync(filePath);
-
-    c.header("content-type", mimeTypes.get(path.extname(filePath)) ?? "application/octet-stream");
+    if (!asset) return c.notFound();
 
     // Hashed build assets never change; the HTML entrypoint must always be
     // revalidated so a new deploy cannot keep loading an old bundle.
@@ -396,6 +492,22 @@ function registerStaticUi(app: Hono<AppEnv>): void {
       c.header("cache-control", "no-cache");
     }
 
-    return c.body(body);
+    c.header("etag", asset.etag);
+
+    if (c.req.header("if-none-match") === asset.etag) {
+      return c.body(null, 304);
+    }
+
+    c.header("content-type", asset.contentType);
+    const acceptEncoding = c.req.header("accept-encoding") ?? "";
+
+    if (asset.gzip && acceptEncoding.includes("gzip")) {
+      c.header("content-encoding", "gzip");
+      c.header("vary", "Accept-Encoding");
+
+      return c.body(new Uint8Array(asset.gzip));
+    }
+
+    return c.body(new Uint8Array(asset.body));
   });
 }

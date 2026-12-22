@@ -1,10 +1,10 @@
 {
   "name": "kinglet",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "description": "Small. Light. King. — a tiny self-hostable log platform.",
   "type": "module",
-  "packageManager": "pnpm@12.21.0",
+  "packageManager": "pnpm@12.30.1",
   "engines": {
     "node": ">=26"
   },
@@ -26,12 +26,12 @@
     "demo:webhook": "node scripts/webhook-catcher.mjs"
   },
   "devDependencies": {
-    "@oxlint/plugins": "1.94.0",
-    "@playwright/test": "^1.65.1",
-    "@vitest/coverage-v8": "^5.1.1",
-    "oxfmt": "0.79.0",
-    "oxlint": "1.94.0",
-    "turbo": "^2.11.13",
-    "vitest": "^5.1.1"
+    "@oxlint/plugins": "1.99.0",
+    "@playwright/test": "^1.66.1",
+    "@vitest/coverage-v8": "^5.1.2",
+    "oxfmt": "0.84.0",
+    "oxlint": "1.99.0",
+    "turbo": "^2.11.17",
+    "vitest": "^5.1.2"
   }
 }

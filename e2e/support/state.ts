@@ -24,6 +24,10 @@ export const MEMBER_STATE_PATH = path.join(E2E_DIR, "member.json");
 export const SEED_PATH = path.join(E2E_DIR, "seed.json");
 export const SERVER_STATE_PATH = path.join(E2E_DIR, "server.json");
 
+/** Per-test server without admin env vars, used to exercise first-run onboarding. */
+export const ONBOARDING_DIR = path.join(E2E_DIR, "onboarding");
+export const ONBOARDING_STATE_PATH = path.join(ONBOARDING_DIR, "server.json");
+
 export function readSeed(): SeedState {
   const raw = fs.readFileSync(SEED_PATH, "utf8");
   const seed: SeedState = JSON.parse(raw);

@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { ChevronDownIcon, LogOutIcon, SettingsIcon } from "lucide-react";
@@ -25,7 +26,14 @@ import {
 } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
-export default function SiteHeader({ children }: { children?: ReactNode }) {
+const SiteHeader = memo(function SiteHeader({
+  children,
+  fullWidthExtra = false,
+}: {
+  children?: ReactNode;
+  /** Wide page controls (the log view toolbar) take their own row below lg. */
+  fullWidthExtra?: boolean;
+}) {
   const { user, projects, currentProjectId, setProjectId, signOut, permissions } = useApp();
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
@@ -47,20 +55,23 @@ export default function SiteHeader({ children }: { children?: ReactNode }) {
   const initials = (user.name.trim() || user.email).slice(0, 2).toUpperCase();
 
   return (
-    <header className="flex flex-wrap items-center gap-3 border-b border-white/[0.08] bg-ink-950/90 px-4 py-2.5">
+    <header className="flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-white/[0.08] bg-ink-950/90 px-4 py-2.5 sm:gap-x-3">
       <Link
         to="/"
         search={(prev) => ({ q: prev.q, from: prev.from, to: prev.to })}
-        className="group flex items-center gap-2.5"
+        className="group order-1 flex shrink-0 items-center gap-2.5"
         aria-label="Kinglet home"
       >
         <Logo className="size-5 text-gold transition-colors group-hover:text-gold-bright" />
-        <span className="font-display text-[15px] font-bold tracking-[0.1em] text-mist">
+        <span className="k-brand-word font-display text-[15px] font-bold tracking-[0.1em] text-mist">
           KINGLET
         </span>
       </Link>
 
-      <nav className="flex items-center gap-1" aria-label="Main navigation">
+      <nav
+        className="order-2 flex shrink-0 items-center gap-0.5 sm:gap-1"
+        aria-label="Main navigation"
+      >
         <Link
           to="/"
           search={(prev) => ({ q: prev.q, from: prev.from, to: prev.to })}
@@ -79,7 +90,7 @@ export default function SiteHeader({ children }: { children?: ReactNode }) {
       </nav>
 
       {projects.length > 0 ? (
-        <div className="flex items-stretch">
+        <div className="order-3 flex items-stretch">
           <Select value={String(currentProjectId)} onValueChange={switchProject}>
             <SelectTrigger
               size="sm"
@@ -121,12 +132,26 @@ export default function SiteHeader({ children }: { children?: ReactNode }) {
           )}
         </div>
       ) : (
-        <span className="font-mono text-[10px] text-mist-faint">no project</span>
+        <span className="order-3 font-mono text-[10px] text-mist-faint">no project</span>
       )}
 
-      <div className="ml-auto flex flex-wrap items-center gap-3">
-        {children}
+      {children ? (
+        <div
+          className={
+            fullWidthExtra
+              ? "order-5 flex w-full min-w-0 max-w-full items-center overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:order-5 lg:ml-auto lg:w-auto lg:overflow-visible"
+              : "order-4 ml-auto flex min-w-0 max-w-full shrink-0 items-center lg:order-4"
+          }
+        >
+          {children}
+        </div>
+      ) : null}
 
+      <div
+        className={`${
+          fullWidthExtra ? "order-4 lg:order-6 lg:ml-0" : children ? "order-5" : "order-4"
+        } ml-auto flex shrink-0 items-center gap-3`}
+      >
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
@@ -140,7 +165,7 @@ export default function SiteHeader({ children }: { children?: ReactNode }) {
                   {initials}
                 </AvatarFallback>
               </Avatar>
-              <span className="hidden max-w-36 truncate font-mono text-[10px] text-mist-dim md:inline">
+              <span className="hidden max-w-36 truncate font-mono text-[10px] text-mist-dim xl:inline">
                 {user.email}
               </span>
               <ChevronDownIcon className="size-3 text-mist-faint" />
@@ -187,4 +212,6 @@ export default function SiteHeader({ children }: { children?: ReactNode }) {
       </div>
     </header>
   );
-}
+});
+
+export default SiteHeader;

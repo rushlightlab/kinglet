@@ -44,8 +44,10 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
   fail(`KINGLET_E2E_PORT must be a TCP port, received "${process.env.KINGLET_E2E_PORT}".`);
 }
 
-if (!adminEmail || !adminPassword) {
-  fail("KINGLET_E2E_ADMIN_EMAIL and KINGLET_E2E_ADMIN_PASSWORD must be set.");
+if (Boolean(adminEmail) !== Boolean(adminPassword)) {
+  fail(
+    "Set both KINGLET_E2E_ADMIN_EMAIL and KINGLET_E2E_ADMIN_PASSWORD, or neither for first-run setup.",
+  );
 }
 
 fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
@@ -112,8 +114,6 @@ function apiEnvironment() {
     KINGLET_PORT: String(port),
     KINGLET_HOST: "127.0.0.1",
     KINGLET_BASE_URL: baseURL,
-    KINGLET_ADMIN_EMAIL: adminEmail,
-    KINGLET_ADMIN_PASSWORD: adminPassword,
     KINGLET_TIMEZONE: "UTC",
     // A fixed, test-only key: channel secrets are sealed like production.
     KINGLET_SECRET_KEY: Buffer.alloc(32, 0x4b).toString("base64"),
@@ -126,6 +126,11 @@ function apiEnvironment() {
     BETTER_AUTH_SECRET: "e2e-only-secret-not-used-in-production-000000000000",
     NODE_ENV: "test",
   });
+
+  if (adminEmail && adminPassword) {
+    env.KINGLET_ADMIN_EMAIL = adminEmail;
+    env.KINGLET_ADMIN_PASSWORD = adminPassword;
+  }
 
   return env;
 }

@@ -302,7 +302,7 @@ export default function UsersPanel() {
                 <TableHead>user</TableHead>
                 <TableHead>role</TableHead>
                 <TableHead>status</TableHead>
-                <TableHead className="text-right">actions</TableHead>
+                <TableHead className="k-table-actions text-right">actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody className={fadeWhileLoading(userTable)}>
@@ -336,7 +336,7 @@ export default function UsersPanel() {
                       </Badge>
                     )}
                   </TableCell>
-                  <TableCell className="text-right">
+                  <TableCell className="k-table-actions text-right">
                     {(() => {
                       const isSelf = u.id === user.id;
 

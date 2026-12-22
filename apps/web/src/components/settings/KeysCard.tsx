@@ -89,7 +89,7 @@ function mcpConfigSnippet(plaintext: string): string {
         command: "npx",
         // Keep the setup snippet on the reviewed release instead of the
         // mutable latest dist-tag.
-        args: ["-y", "@kinglet/mcp@0.5.0"],
+        args: ["-y", "@kinglet/mcp@0.6.0"],
         env: {
           KINGLET_URL: window.location.origin,
           KINGLET_MCP_KEY: plaintext,
@@ -319,7 +319,7 @@ export default function KeysCard({ projectId }: { projectId: string }) {
           <TableHead>scopes</TableHead>
           <TableHead className="hidden md:table-cell">last used</TableHead>
           <TableHead className="hidden md:table-cell">created</TableHead>
-          <TableHead className="text-right">actions</TableHead>
+          <TableHead className="k-table-actions text-right">actions</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody className={fadeWhileLoading(table)}>
@@ -366,7 +366,7 @@ export default function KeysCard({ projectId }: { projectId: string }) {
                   </span>
                 </div>
               </TableCell>
-              <TableCell className="text-right">
+              <TableCell className="k-table-actions text-right">
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button variant="ghost" size="icon-xs" aria-label={`Actions for ${key.name}`}>
@@ -853,7 +853,7 @@ export default function KeysCard({ projectId }: { projectId: string }) {
           if (!open) setCreatedSecret(null);
         }}
       >
-        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
+        <DialogContent className="max-h-[85vh] overflow-x-hidden overflow-y-auto sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>Copy this MCP key now — it won&apos;t be shown again</DialogTitle>
             <DialogDescription>
@@ -863,27 +863,29 @@ export default function KeysCard({ projectId }: { projectId: string }) {
           </DialogHeader>
 
           {createdSecret?.keyType === "mcp" && (
-            <div className="flex flex-col gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <code className="break-all rounded-[3px] bg-ink-900 px-2 py-1 font-mono text-[11px] text-mist">
+            <div className="flex min-w-0 flex-col gap-3">
+              <div className="flex min-w-0 items-start gap-2">
+                <code className="min-w-0 flex-1 break-all rounded-[3px] bg-ink-900 px-2 py-1 font-mono text-[11px] text-mist">
                   {createdSecret.plaintext}
                 </code>
-                <CopyButton value={createdSecret.plaintext} label="copy key" />
+                <span className="shrink-0">
+                  <CopyButton value={createdSecret.plaintext} label="copy key" />
+                </span>
               </div>
 
-              <div>
-                <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-mist-faint">
-                  client config
-                </p>
-                <div className="mt-1 flex items-start gap-2">
-                  <pre className="max-h-64 min-w-0 flex-1 overflow-auto rounded-[3px] border border-white/[0.08] bg-ink-900 p-2 font-mono text-[10px] leading-relaxed text-mist-dim">
-                    {mcpConfigSnippet(createdSecret.plaintext)}
-                  </pre>
+              <div className="min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-mist-faint">
+                    client config
+                  </p>
                   <CopyButton
                     value={mcpConfigSnippet(createdSecret.plaintext)}
                     label="copy config"
                   />
                 </div>
+                <pre className="mt-1 max-w-full rounded-[3px] border border-white/[0.08] bg-ink-900 p-2 font-mono text-[10px] leading-relaxed whitespace-pre-wrap text-mist-dim [overflow-wrap:anywhere]">
+                  {mcpConfigSnippet(createdSecret.plaintext)}
+                </pre>
               </div>
 
               <Alert variant="gold">

@@ -1,11 +1,11 @@
-import { and, asc, count, desc, eq, gt, isNotNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, isNotNull, lt, sql } from "drizzle-orm";
 import type { Client, InStatement, InValue } from "@libsql/client";
 import type { SQL } from "drizzle-orm";
 import type { Normalized } from "../ingest.ts";
 import { uuidv7 } from "../auth/ids.ts";
 import type { StoredEvent } from "../types.ts";
 import type { KingletDb } from "./db.ts";
-import { ensureProjectKey, projectKeyOf, projectKeysOf } from "./project-keys.ts";
+import { ensureProjectKey, lookupProjectKey, projectKeyOf, projectKeysOf } from "./project-keys.ts";
 import * as schema from "./schema.ts";
 import type {
   AggregateGroupBy,
@@ -19,6 +19,13 @@ import type {
 
 /** SQLite caps the number of bound variables per statement. */
 const INSERT_CHUNK = 500;
+
+/**
+ * Rows removed per delete statement. Keeping chunks at 2,000 keeps each
+ * synchronous SQLite + FTS5 delete slice short on 0.5–1 vCPU machines so
+ * retention never stalls live ingest or dashboard requests.
+ */
+const DELETE_CHUNK = 2_000;
 
 /** Yield a real macrotask so large deletes do not monopolize the event loop. */
 function yieldToEventLoop(): Promise<void> {
@@ -40,13 +47,26 @@ function mapEventRow(row: typeof schema.events.$inferSelect, projectId: string):
   };
 }
 
+/**
+ * Estimated on-disk bytes for one stored event, indexes included, from its
+ * own content only. The constants were measured on local SQLite with the
+ * trigram index: about 190 bytes per row before any content, message text
+ * about 3.3-5.7x (search index), fields about 1.2x, and the indexed service
+ * and env columns about 2x. Keep them in step with the `size_bytes` backfill
+ * in the 0013 migration.
+ *
+ * Each project is charged for its own rows; the quota never depends on
+ * another tenant's data.
+ */
+export const EVENT_ROW_OVERHEAD_BYTES = 192;
+
 export function eventSizeBytes(event: Normalized): number {
-  return (
-    Buffer.byteLength(event.message) +
-    Buffer.byteLength(event.fields ?? "") +
-    Buffer.byteLength(event.service ?? "") +
-    Buffer.byteLength(event.env ?? "")
-  );
+  const message = event.message ? Buffer.byteLength(event.message) : 0;
+  const fields = event.fields ? Buffer.byteLength(event.fields) : 0;
+  const service = event.service ? Buffer.byteLength(event.service) : 0;
+  const env = event.env ? Buffer.byteLength(event.env) : 0;
+
+  return EVENT_ROW_OVERHEAD_BYTES + message * 4 + Math.ceil((fields * 5) / 4) + (service + env) * 2;
 }
 
 const EVENT_COLUMNS =
@@ -54,10 +74,16 @@ const EVENT_COLUMNS =
 
 const EVENT_PLACEHOLDERS = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
-function insertSql(rowCount: number): string {
+function buildInsertSql(rowCount: number): string {
   const values = Array.from({ length: rowCount }, () => EVENT_PLACEHOLDERS).join(", ");
 
   return `INSERT INTO events (${EVENT_COLUMNS}) VALUES ${values} RETURNING id`;
+}
+
+const FULL_CHUNK_INSERT_SQL = buildInsertSql(INSERT_CHUNK);
+
+function insertSql(rowCount: number): string {
+  return rowCount === INSERT_CHUNK ? FULL_CHUNK_INSERT_SQL : buildInsertSql(rowCount);
 }
 
 /**
@@ -76,17 +102,21 @@ export async function insertEvents(
 ): Promise<StoredEvent[]> {
   if (events.length === 0) return [];
   const projectKey = await ensureProjectKey(client, projectId);
-  const chunks: StoredEvent[][] = [];
+  const rows: StoredEvent[] = [];
   const statements: InStatement[] = [];
 
   for (let i = 0; i < events.length; i += INSERT_CHUNK) {
-    const chunk: StoredEvent[] = [];
+    const end = Math.min(i + INSERT_CHUNK, events.length);
+    const chunkCount = end - i;
     const args: InValue[] = [];
 
-    for (const event of events.slice(i, i + INSERT_CHUNK)) {
+    for (let j = i; j < end; j++) {
+      const event = events[j];
+
+      if (!event) continue;
       const uid = uuidv7();
 
-      chunk.push({
+      rows.push({
         id: 0,
         uid,
         projectId,
@@ -112,24 +142,23 @@ export async function insertEvents(
       );
     }
 
-    chunks.push(chunk);
-    statements.push({ sql: insertSql(chunk.length), args });
+    statements.push({ sql: insertSql(chunkCount), args });
   }
 
   const results = await client.batch(statements, "write");
-  const rows: StoredEvent[] = [];
+  let offset = 0;
 
-  results.forEach((result, chunkIndex) => {
-    const chunk = chunks[chunkIndex] ?? [];
+  for (const result of results) {
+    for (let index = 0; index < result.rows.length; index++) {
+      const insertedRow = result.rows[index];
+      const event = rows[offset + index];
 
-    result.rows.forEach((insertedRow, index) => {
-      const event = chunk[index];
-
-      if (!event) return;
+      if (!insertedRow || !event) continue;
       event.id = Number(insertedRow.id);
-      rows.push(event);
-    });
-  });
+    }
+
+    offset += result.rows.length;
+  }
 
   return rows;
 }
@@ -265,41 +294,34 @@ export async function getEventContext(
   const beforeCount = Math.min(20, Math.max(0, Math.trunc(before)));
   const afterCount = Math.min(20, Math.max(0, Math.trunc(after)));
 
-  const beforeRows =
+  const [beforeRows, afterRows] = await Promise.all([
     beforeCount === 0
-      ? []
-      : await db
+      ? Promise.resolve([])
+      : db
           .select()
           .from(schema.events)
           .where(
             and(
               eq(schema.events.projectKey, projectKeyOf(projectId)),
-              or(
-                lt(schema.events.ts, event.ts),
-                and(eq(schema.events.ts, event.ts), lt(schema.events.id, event.id)),
-              ),
+              sql`(${schema.events.ts}, ${schema.events.id}) < (${event.ts}, ${event.id})`,
             ),
           )
           .orderBy(desc(schema.events.ts), desc(schema.events.id))
-          .limit(beforeCount);
-
-  const afterRows =
+          .limit(beforeCount),
     afterCount === 0
-      ? []
-      : await db
+      ? Promise.resolve([])
+      : db
           .select()
           .from(schema.events)
           .where(
             and(
               eq(schema.events.projectKey, projectKeyOf(projectId)),
-              or(
-                gt(schema.events.ts, event.ts),
-                and(eq(schema.events.ts, event.ts), gt(schema.events.id, event.id)),
-              ),
+              sql`(${schema.events.ts}, ${schema.events.id}) > (${event.ts}, ${event.id})`,
             ),
           )
           .orderBy(asc(schema.events.ts), asc(schema.events.id))
-          .limit(afterCount);
+          .limit(afterCount),
+  ]);
 
   const beforeEvents: StoredEvent[] = [];
 
@@ -338,13 +360,14 @@ export async function histogramPoints(
   to: number,
   bucketMs: number,
   filter?: SQL,
+  client?: Client,
 ): Promise<HistogramPointRow[]> {
   const start = Math.floor(from / bucketMs) * bucketMs;
 
   const map =
     filter !== undefined || engine === "turso-mvcc"
       ? await groupedHistogram(db, projectId, from, to, bucketMs, filter)
-      : await sliceHistogram(db, projectId, from, to, bucketMs, start);
+      : await sliceHistogram(db, projectId, from, to, bucketMs, start, client);
 
   const points: HistogramPointRow[] = [];
   const pointCount = Math.min(HISTOGRAM_MAX_POINTS, Math.ceil((to - start) / bucketMs) + 1);
@@ -403,9 +426,21 @@ async function sliceHistogram(
   to: number,
   bucketMs: number,
   start: number,
+  client?: Client,
 ): Promise<Map<number, number[]>> {
+  let projectKeyExpr: SQL;
+
+  if (client) {
+    const key = await lookupProjectKey(client, projectId);
+
+    if (key === null) return new Map();
+    projectKeyExpr = sql`${key}`;
+  } else {
+    projectKeyExpr = projectKeyOf(projectId);
+  }
+
   const levelCount = (level: number): SQL =>
-    sql`(SELECT count(*) FROM events e WHERE e.project_key = ${projectKeyOf(projectId)} AND e.level = ${level} AND e.ts >= max(buckets.s, ${from}) AND e.ts < buckets.s + ${bucketMs} AND e.ts <= ${to})`;
+    sql`(SELECT count(*) FROM events e WHERE e.project_key = ${projectKeyExpr} AND e.level = ${level} AND e.ts >= max(buckets.s, ${from}) AND e.ts < buckets.s + ${bucketMs} AND e.ts <= ${to})`;
 
   const rows = await db.all<{
     s: number;
@@ -471,7 +506,7 @@ export async function deleteOlderThan(
 
   for (;;) {
     const result = await db.run(
-      sql`DELETE FROM events WHERE id IN (SELECT id FROM events WHERE ts < ${ts}${exclusion ? sql` AND ${exclusion}` : sql``} ORDER BY id LIMIT 10000)`,
+      sql`DELETE FROM events WHERE id IN (SELECT id FROM events WHERE ts < ${ts}${exclusion ? sql` AND ${exclusion}` : sql``} LIMIT ${DELETE_CHUNK})`,
     );
 
     const changed = Number(result.rowsAffected ?? 0);
@@ -494,7 +529,7 @@ export async function deleteByProject(
     const rangeClause = range ? sql` AND ts >= ${range.from} AND ts <= ${range.to}` : sql``;
 
     const result = await db.run(
-      sql`DELETE FROM events WHERE id IN (SELECT id FROM events WHERE project_key = ${projectKeyOf(projectId)}${rangeClause} ORDER BY id LIMIT 10000)`,
+      sql`DELETE FROM events WHERE id IN (SELECT id FROM events WHERE project_key = ${projectKeyOf(projectId)}${rangeClause} LIMIT ${DELETE_CHUNK})`,
     );
 
     const changed = Number(result.rowsAffected ?? 0);
@@ -514,7 +549,7 @@ export async function deleteMatching(db: KingletDb, filter: SQL): Promise<number
 
   for (;;) {
     const result = await db.run(
-      sql`DELETE FROM events WHERE id IN (SELECT id FROM events WHERE ${filter} ORDER BY id LIMIT 10000)`,
+      sql`DELETE FROM events WHERE id IN (SELECT id FROM events WHERE ${filter} LIMIT ${DELETE_CHUNK})`,
     );
 
     const changed = Number(result.rowsAffected ?? 0);
@@ -531,7 +566,7 @@ export async function deleteAlertsOlderThan(db: KingletDb, ts: number): Promise<
 
   for (;;) {
     const result = await db.run(
-      sql`DELETE FROM alerts WHERE id IN (SELECT id FROM alerts WHERE fired_at < ${ts} ORDER BY fired_at LIMIT 10000)`,
+      sql`DELETE FROM alerts WHERE id IN (SELECT id FROM alerts WHERE fired_at < ${ts} ORDER BY fired_at LIMIT ${DELETE_CHUNK})`,
     );
 
     const changed = Number(result.rowsAffected ?? 0);

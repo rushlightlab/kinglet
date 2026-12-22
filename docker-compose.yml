@@ -3,9 +3,10 @@ services:
     build: .
     image: kinglet:latest
     ports:
-      # Bind to localhost when a TLS proxy (Caddy/nginx) fronts the app:
-      #   "127.0.0.1:8080:3000"
-      - "8080:3000"
+      # Loopback only: Docker-published ports bypass host firewalls such as ufw.
+      # Put a TLS proxy (Caddy/nginx) in front, or use "8080:3000" to accept
+      # connections from other machines on purpose.
+      - "127.0.0.1:8080:3000"
     env_file:
       - path: .env
         required: false
@@ -14,6 +15,8 @@ services:
       KINGLET_RETENTION_DAYS: 14
       # Public HTTPS URL — required for secure cookies and correct alert links:
       # KINGLET_BASE_URL: https://logs.example.com
+      # Both create the first administrator at boot; leave both unset to use
+      # the first-run onboarding screen in the UI instead.
       # KINGLET_ADMIN_EMAIL: you@example.com
       # KINGLET_ADMIN_PASSWORD: change-me-please
       # BETTER_AUTH_SECRET: <32+ random bytes; a persisted secret is generated in /data otherwise>

@@ -75,7 +75,7 @@ function SettingsPage() {
         }}
         className="mt-6 gap-4"
       >
-        <TabsList className="overflow-x-auto">
+        <TabsList className="grid grid-cols-3 sm:flex">
           <TabsTrigger value="projects">projects</TabsTrigger>
           {canUsers && <TabsTrigger value="users">users</TabsTrigger>}
           {canBackups && <TabsTrigger value="backups">backups</TabsTrigger>}
