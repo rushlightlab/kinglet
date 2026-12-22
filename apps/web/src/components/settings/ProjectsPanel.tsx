@@ -102,7 +102,7 @@ export default function ProjectsPanel() {
               <TableRow>
                 <TableHead>project</TableHead>
                 <TableHead className="hidden sm:table-cell">created</TableHead>
-                <TableHead className="text-right">actions</TableHead>
+                <TableHead className="k-table-actions text-right">actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody className={fadeWhileLoading(projectTable)}>
@@ -123,7 +123,7 @@ export default function ProjectsPanel() {
                     <TableCell className="hidden text-[10px] text-mist-faint sm:table-cell">
                       {new Date(project.createdAt).toLocaleDateString()}
                     </TableCell>
-                    <TableCell className="text-right">
+                    <TableCell className="k-table-actions text-right">
                       {canManage ? (
                         <Button variant="outline" size="xs" asChild>
                           <Link to="/projects/$projectId" params={{ projectId: project.id }}>

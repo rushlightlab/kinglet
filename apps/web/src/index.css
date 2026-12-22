@@ -140,6 +140,22 @@ body {
   }
 }
 
+/* ---------- table row actions ---------- */
+/* Pin the last (actions) column so dropdowns stay reachable on narrow screens
+   while the rest of the table scrolls horizontally. */
+.k-table-actions {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  background-color: #0a0b0d;
+  box-shadow:
+    inset 1px 0 0 rgba(255, 255, 255, 0.06),
+    -12px 0 16px -12px rgba(0, 0, 0, 0.9);
+}
+[data-slot="table-row"]:hover > .k-table-actions {
+  background-color: #10100e;
+}
+
 /* Card headers stack their search/actions below the title on phones. */
 @media (max-width: 639px) {
   [data-slot="card-header"]:has(> [data-slot="card-action"]) {

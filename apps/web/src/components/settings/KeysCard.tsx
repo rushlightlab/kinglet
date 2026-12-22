@@ -315,11 +315,11 @@ export default function KeysCard({ projectId }: { projectId: string }) {
       <TableHeader>
         <TableRow>
           <TableHead>name</TableHead>
-          <TableHead className="hidden sm:table-cell">token</TableHead>
-          <TableHead className="hidden sm:table-cell">scopes</TableHead>
+          <TableHead>token</TableHead>
+          <TableHead>scopes</TableHead>
           <TableHead className="hidden md:table-cell">last used</TableHead>
           <TableHead className="hidden md:table-cell">created</TableHead>
-          <TableHead className="text-right">actions</TableHead>
+          <TableHead className="k-table-actions text-right">actions</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody className={fadeWhileLoading(table)}>
@@ -335,16 +335,8 @@ export default function KeysCard({ projectId }: { projectId: string }) {
                     {keyType === "mcp" ? "mcp" : "api"}
                   </Badge>
                 </div>
-                <div className="mt-1 flex flex-wrap items-center gap-1 sm:hidden">
-                  <span className="inline-flex items-center rounded-[3px] border border-white/[0.08] bg-white/[0.025] px-1.5 py-0.5 font-mono text-[10px] text-mist-dim">
-                    {key.prefix}
-                  </span>
-                  {key.scopes.map((scope) => (
-                    <Badge key={scope}>{scope}</Badge>
-                  ))}
-                </div>
               </TableCell>
-              <TableCell className="hidden sm:table-cell">
+              <TableCell>
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <span className="inline-flex items-center rounded-[3px] border border-white/[0.08] bg-white/[0.025] px-1.5 py-0.5 font-mono text-[10px] text-mist-dim">
@@ -354,7 +346,7 @@ export default function KeysCard({ projectId }: { projectId: string }) {
                   <TooltipContent className="font-mono">key:{key.id}</TooltipContent>
                 </Tooltip>
               </TableCell>
-              <TableCell className="hidden sm:table-cell">
+              <TableCell>
                 <div className="flex flex-wrap gap-1">
                   {key.scopes.map((scope) => (
                     <Badge key={scope}>{scope}</Badge>
@@ -374,7 +366,7 @@ export default function KeysCard({ projectId }: { projectId: string }) {
                   </span>
                 </div>
               </TableCell>
-              <TableCell className="text-right">
+              <TableCell className="k-table-actions text-right">
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button variant="ghost" size="icon-xs" aria-label={`Actions for ${key.name}`}>

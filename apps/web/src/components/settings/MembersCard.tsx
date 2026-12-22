@@ -170,7 +170,7 @@ export default function MembersCard({ projectId }: { projectId: string }) {
                 <TableHead>member</TableHead>
                 <TableHead>role</TableHead>
                 <TableHead>clear logs</TableHead>
-                <TableHead className="text-right">actions</TableHead>
+                <TableHead className="k-table-actions text-right">actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody className={fadeWhileLoading(memberTable)}>
@@ -204,7 +204,7 @@ export default function MembersCard({ projectId }: { projectId: string }) {
                       </TooltipContent>
                     </Tooltip>
                   </TableCell>
-                  <TableCell className="text-right">
+                  <TableCell className="k-table-actions text-right">
                     <AlertDialog>
                       <AlertDialogTrigger asChild>
                         <Button variant="destructive" size="xs">
